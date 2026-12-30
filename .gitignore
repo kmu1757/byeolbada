@@ -1,0 +1,5 @@
+_shots/
+_flow.html
+_flowdbg*.ps1
+tools/regress/new/
+tools/regress/diff/

@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>gpu check</title>
+<body style="margin:0;background:#111;color:#7f7;font:22px monospace;padding:24px">
+<div id="o">checking…</div>
+<script>
+const c = document.createElement('canvas'), gl = c.getContext('webgl2');
+let txt;
+if (!gl) txt = 'NO WEBGL2';
+else {
+  const ext = gl.getExtension('WEBGL_debug_renderer_info');
+  const r = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+  const v = ext ? gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR);
+  txt = `vendor:   ${v}\nrenderer: ${r}\nsoftware: ${/swiftshader|llvmpipe|software|basic render/i.test(r) ? 'YES' : 'no'}`;
+}
+document.getElementById('o').textContent = txt; document.getElementById('o').style.whiteSpace = 'pre';
+</script>

@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>별바다 · 은하 탐사기</title>
+<style>
+  :root { --fg:#e9eef7; --dim:#8b98ad; --acc:#7fd3ff; --warm:#ffcf8a; --glass:rgba(8,12,22,.66); --line:rgba(160,190,255,.14); }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#000; color:var(--fg);
+    font-family:"Pretendard","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif; user-select:none; }
+  canvas { position:fixed; inset:0; width:100vw; height:100vh; display:block; touch-action:none; }
+  #ov { pointer-events:none; }
+  .ui { transition:opacity .4s; }
+  #ov, #crumb, #panel, #hud, #dock { transition:opacity .9s; }
+  body.title #ov, body.title .ui { opacity:0; pointer-events:none; }   /* the title card stands alone */
+  body.photo .ui { opacity:0 !important; pointer-events:none !important; }
+  body.touring #panel, body.touring #hud { opacity:0; pointer-events:none; }       /* the tour is a film: only the dock stays */
+  #crumb { position:fixed; top:18px; left:22px; font-size:13px; letter-spacing:.4px; color:var(--dim); display:flex; gap:8px; align-items:center; }
+  #crumb b { color:var(--fg); font-weight:600; cursor:pointer; }
+  #crumb b:hover { color:var(--acc); }
+  #crumb .logo { font-size:15px; color:var(--fg); letter-spacing:3px; margin-right:6px; }
+  #panel { position:fixed; top:16px; right:16px; width:330px; max-height:calc(100vh - 110px); overflow:auto; background:var(--glass);
+    backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); border:1px solid var(--line); border-radius:16px; padding:18px 18px 16px; font-size:13px; }
+  #panel:empty { display:none; }
+  #panel h2 { margin:0; font-size:21px; font-weight:600; letter-spacing:.3px; }
+  #panel .sub { color:var(--dim); font-size:12px; margin:3px 0 12px; }
+  #panel .desc { color:#c9d3e3; line-height:1.65; margin:10px 0 12px; font-size:13px; }
+  #panel table { width:100%; border-collapse:collapse; margin:4px 0 8px; }
+  #panel td { padding:4px 0; border-bottom:1px solid rgba(255,255,255,.05); }
+  #panel td:first-child { color:var(--dim); width:42%; }
+  #panel .plist { display:flex; flex-direction:column; gap:3px; margin:6px 0 10px; }
+  #panel .prow { display:grid; grid-template-columns:24px 1fr auto; align-items:center; gap:8px; padding:6px 8px; border-radius:9px; cursor:pointer; }
+  #panel .prow:hover, #panel .prow.on { background:rgba(127,211,255,.1); }
+  #panel .prow small { color:var(--dim); }
+  .tag { display:inline-block; font-size:11px; padding:2px 7px; border-radius:20px; border:1px solid var(--line); color:var(--dim); margin-right:4px; }
+  .tag.life { color:#9effa8; border-color:rgba(120,255,140,.35); }
+  .tag.civ { color:var(--warm); border-color:rgba(255,200,120,.45); }
+  .btns { display:flex; gap:8px; flex-wrap:wrap; margin-top:6px; }
+  button { font:inherit; font-size:13px; color:var(--fg); background:rgba(255,255,255,.06); border:1px solid var(--line); border-radius:10px; padding:8px 13px; cursor:pointer; }
+  button:hover { background:rgba(127,211,255,.14); }
+  button.primary { border-color:rgba(127,211,255,.6); color:var(--acc); }
+  button kbd { font-family:inherit; font-size:10.5px; color:var(--dim); margin-left:5px; }
+  #dock { position:fixed; right:16px; bottom:16px; display:flex; gap:8px; }
+  #hud { position:fixed; left:22px; bottom:18px; font-size:12px; color:var(--dim); line-height:1.75; text-shadow:0 1px 3px #000; pointer-events:none; }
+  #hud b { color:var(--fg); font-weight:600; font-variant-numeric:tabular-nums; }
+  /* centred in the space left of the panel, never under it */
+  #toast { position:fixed; left:calc((100vw - 360px) / 2); top:22px; transform:translateX(-50%); max-width:calc(100vw - 420px); text-align:center; line-height:1.55; background:var(--glass); border:1px solid var(--line); border-radius:22px; padding:9px 18px;
+    font-size:13px; opacity:0; transition:opacity .5s; pointer-events:none; backdrop-filter:blur(10px); }
+  #fade { position:fixed; inset:0; background:#000; opacity:0; pointer-events:none; }
+  #intro { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; 
+    transition:opacity 1.2s; z-index:20; }
+  #intro.gone { opacity:0; pointer-events:none; }
+  #intro .card { text-align:center; max-width:700px; padding:30px; }
+  #intro h1 { font-size:66px; font-weight:200; letter-spacing:22px; margin:0 0 4px 22px; }
+  #intro .en { color:var(--acc); letter-spacing:6px; font-size:12px; margin-bottom:28px; }
+  #intro p { color:#c5cfdf; line-height:1.85; font-size:15px; margin:0 0 10px; }
+  #intro .keys { color:var(--dim); font-size:12.5px; margin-top:18px; line-height:1.9; }
+  #intro button { margin-top:26px; font-size:16px; padding:12px 34px; border-color:rgba(127,211,255,.6); color:var(--acc); letter-spacing:4px; }
+  #log { position:fixed; inset:0; display:none; align-items:center; justify-content:center; background:rgba(0,0,0,.55); z-index:15; }
+  #log.on { display:flex; }
+  #log .card { width:min(620px, 92vw); max-height:80vh; overflow:auto; background:var(--glass); border:1px solid var(--line); border-radius:16px; padding:22px; backdrop-filter:blur(14px); }
+  #log h3 { margin:0 0 4px; font-weight:500; }
+  #log .row { display:grid; grid-template-columns:28px 1fr auto; gap:10px; align-items:center; padding:9px 6px; border-bottom:1px solid rgba(255,255,255,.06); cursor:pointer; border-radius:8px; }
+  #log .row:hover { background:rgba(127,211,255,.08); }
+  #log small { color:var(--dim); }
+  #log h4 { margin:16px 0 4px; font-size:13px; font-weight:500; color:var(--dim); }
+  #log .row .acts { display:flex; gap:4px; }
+  #log .row .acts button { padding:3px 8px; font-size:12px; }
+  #log .row input { font:inherit; width:100%; color:var(--fg); background:rgba(255,255,255,.08); border:1px solid var(--line); border-radius:6px; padding:3px 6px; }
+  #dock button.on { border-color:rgba(127,211,255,.6); color:var(--acc); }
+  /* phones and narrow windows: the panel becomes a sheet at the bottom, the key hints go */
+  @media (max-width: 1180px) { #dock button kbd { display:none; } #dock button { padding:8px 11px; } }
+  @media (max-width: 760px) {
+    #toast { left:50%; max-width:92vw; }
+    #panel { top:auto; bottom:112px; left:10px; right:10px; width:auto; max-height:36vh; padding:14px; }
+    #hud { display:none; }
+    #crumb { left:12px; top:12px; font-size:12px; flex-wrap:wrap; right:12px; }
+    #dock { left:10px; right:10px; bottom:10px; justify-content:center; flex-wrap:wrap; gap:6px; }
+    button kbd { display:none; }
+    #dock button { padding:8px 11px; }
+    #intro h1 { font-size:44px; letter-spacing:14px; }
+    #intro p { font-size:13.5px; }
+    #intro p br, #intro .keys { display:none; }
+  }
+  #err { position:fixed; inset:0; display:none; padding:40px; background:#100; color:#f99; white-space:pre-wrap; font:12px monospace; z-index:99; overflow:auto; }
+  .slider { display:grid; grid-template-columns:70px 1fr; gap:8px; align-items:center; margin:8px 0 4px; color:var(--dim); }
+  input[type=range] { width:100%; accent-color:var(--acc); }
+  /* photo mode controls: only on planets, out of the way, and gone after a moment without the mouse (clean frames) */
+  #photoCtl { position:fixed; right:18px; bottom:18px; width:230px; padding:10px 14px 8px; border-radius:12px; background:rgba(8,12,22,.62);
+              backdrop-filter:blur(8px); font-size:12px; display:none; transition:opacity .5s; z-index:5; }
+  body.photo.planet #photoCtl { display:block; }
+  #photoCtl.idle { opacity:0; }
+  #photoCtl .slider { grid-template-columns:44px 1fr 44px; margin:4px 0; }
+  #photoCtl output { text-align:right; color:#dfe6f2; font-variant-numeric:tabular-nums; }
+  #photoCtl button { font-size:11px; padding:3px 8px; margin-top:4px; }
+</style>
+</head>
+<body class="title">
+<canvas id="gl"></canvas>
+<canvas id="ov"></canvas>
+<div id="fade"></div>
+<div id="photoCtl">
+  <label class="slider">노출<input id="pcEV" type="range" min="-3" max="3" step=".1" value="0"><output id="pcEVo">0.0</output></label>
+  <label class="slider">화각<input id="pcFov" type="range" min="20" max="100" step="1" value="60"><output id="pcFovo">60°</output></label>
+  <button id="pcReset">초기화</button>
+</div>
+<div id="crumb" class="ui"></div>
+<div id="panel" class="ui"></div>
+<div id="hud" class="ui"></div>
+<div id="dock" class="ui">
+  <button id="bRandom" title="생명이 있는 행성으로">🎲 무작위 목적지<kbd>R</kbd></button>
+  <button id="bLog">📖 탐사 일지<kbd>L</kbd></button>
+  <button id="bTour" title="자동 투어: 생명의 행성을 골라 해안, 노을, 달밤을 차례로 보여 줍니다">🎬 투어<kbd>T</kbd></button>
+  <button id="bFav" title="지금 장면을 즐겨찾기에 담기">★<kbd>B</kbd></button>
+  <button id="bLink" title="지금 장면의 링크 복사">🔗<kbd>C</kbd></button>
+  <button id="bQual" title="화질 단계 (낮음 · 보통 · 높음)">⚙<kbd>G</kbd></button>
+  <button id="bPhoto" title="UI 숨기기">📷<kbd>H</kbd></button>
+  <button id="bSound">🔊<kbd>M</kbd></button>
+</div>
+<div id="toast"></div>
+<div id="log"><div class="card"><h3>탐사 일지</h3><div id="logList"></div><div class="btns" style="margin-top:14px"><button id="logClose">닫기</button></div></div></div>
+<div id="intro">
+  <div class="card">
+    <h1>별바다</h1>
+    <div class="en">BYEOLBADA · A GALAXY TO EXPLORE</div>
+    <p>고향 은하에만 <b>120,000개의 별</b>이 있고, 모든 별에 행성계가 있습니다.<br>
+       이웃 은하 다섯 곳까지 합치면 행성은 300만 개에 가깝고, 똑같은 것은 하나도 없습니다.<br>
+       열에 하나꼴인 생명의 행성에 내려가면 초원을 건너는 무리와 낮게 나는 새 떼를 만날 수 있습니다.</p>
+    <p>어느 것도 미리 그려 두지 않았습니다. 대륙, 바다, 구름, 고리, 그리고 드물게 밤하늘을 밝히는 문명의 불빛까지,<br>
+       모두 시드 하나에서 수학으로 생겨나 지금 GPU에서 실시간으로 그려집니다.</p>
+    <div class="keys">드래그 회전 · 휠 확대 · 클릭 선택 · 더블클릭 이동/착륙 · T 자동 투어<br>행성에서: W A S D 비행 · Q/E 하강/상승 · Shift 가속 · F 자동 비행 · 더블클릭 지점으로 하강<br>터치: 한 손가락 드래그 · 두 손가락 확대 · 두 번 탭 이동</div>
+    <button id="start">출항</button>
+  </div>
+</div>
+<div id="err"></div>
+
+<script>
+window.addEventListener('error', e => { const el = document.getElementById('err'); el.style.display = 'block'; el.textContent += (e.error && e.error.stack || e.message) + '\n\n'; });
+</script>
+<script src="js/util.js"></script>
+<script src="js/universe.js"></script>
+<script src="js/shaders.js"></script>
+<script src="js/gl.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/galaxyView.js"></script>
+<script src="js/systemView.js"></script>
+<script src="js/planetView.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

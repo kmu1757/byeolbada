@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>compile timing</title>
+<body style="margin:0;background:#111;color:#7f7;font:16px monospace;padding:16px">
+<canvas id="gl" width="64" height="64"></canvas><pre id="o"></pre>
+<script src="../js/util.js"></script>
+<script src="../js/shaders.js"></script>
+<script src="../js/gl.js"></script>
+<script>
+const out = document.getElementById('o');
+const list = { points:[VS_POINTS, FS_POINTS], galaxyBg:[VS_FULL, FS_GALAXY_BG], sysSky:[VS_FULL, FS_SYS_SKY], sysStar:[VS_BILL, FS_SYS_STAR],
+  sysPlanet:[VS_BILL, FS_SYS_PLANET], bake:[VS_FULL, FS_BAKE], probe:[VS_FULL, FS_PROBE], noise:[VS_FULL, FS_NOISE], resolve:[VS_FULL, FS_RESOLVE], blit:[VS_FULL, FS_BLIT], warp:[VS_FULL, FS_WARP], dim:[VS_FULL, FS_DIM], coarse:[VS_FULL, FS_COARSE], aurora:[VS_FULL, FS_AURORA], blackHole:[VS_FULL, FS_BH], nebula:[VS_FULL, FS_NEB], comet:[VS_FULL, FS_COMET] };
+const only = location.hash.slice(1);
+const def = d => FS_PLANET.replace('precision highp int;', 'precision highp int;\n' + d.split(',').map(x => '#define ' + x.replace('=', ' ')).join('\n'));
+for (const t of [0, 1, 2, 3, 4, 5, 6]) list['planet' + t] = [VS_FULL, def('PTYPE=' + t)];
+if (only === 'variants'){ for (const k of Object.keys(list)) delete list[k];
+  for (const d of ['NONE_X', 'NO_SCATTER', 'NO_CLOUDS', 'NO_ALBEDO', 'NO_SHADOW', 'NO_ALBEDO,NO_CLOUDS,NO_SCATTER,NO_SHADOW']) list['planet:' + d] = [VS_FULL, def(d)]; }
+if (only.startsWith('def:')){ for (const k of Object.keys(list)) delete list[k];   // #def:A,B|C : planet shader per define set
+  for (const d of only.slice(4).split('|')) list['planet:' + d] = [VS_FULL, def(d)]; }
+for (const [name, [vs, fs]] of Object.entries(list)){
+  if (only && only !== 'variants' && !only.startsWith('def:') && only !== name) continue;
+  const t0 = performance.now();
+  let msg;
+  try { const P = program(vs, fs, name); gl.useProgram(P.p); gl.drawArrays(gl.POINTS, 0, 1); gl.finish(); msg = 'ok'; } catch (e) { msg = 'ERR ' + e.message.slice(0, 700); }
+  const line = `${name.padEnd(10)} ${(performance.now() - t0).toFixed(0).padStart(6)} ms  ${msg}`;
+  console.log('COMPILE ' + line); out.textContent += line + '\n';
+}
+console.log('COMPILE DONE');
+</script>
