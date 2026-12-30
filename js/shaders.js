@@ -90,6 +90,7 @@ const float HMAX = .034;
 const float DETAIL_FROM = 6.;   // erosion octaves below this are baked, the rest are evaluated live (planet view)
 float gFoot = 0.;            // pixel footprint on the surface (radians), set by the caller; used to fade sub-pixel detail
 vec3 gSun = vec3(0., 1., 0.);    // planet view: sun direction for surface details (other programs leave the default)
+float gFarm = 0.;               // fields and towns under this point (trees keep out of them)
 vec3 gCamN = vec3(0.);          // planet view: the point below the camera (herds shy away from it)
 float gCav = 0.;             // planet view: > 0 on ridges, < 0 in hollows (from the terrain around the point)
 // the first octaves of an fbm whose octaves are damped by the accumulated slope (smooth slopes, rough flats: eroded look).
@@ -274,6 +275,7 @@ vec3 surfaceAlbedo(vec3 n, float h, vec3 N, out vec3 emis, out float shiny, out 
     // civilisation by day: the same districts that light up at night (see cityLights) are towns of grey and red roofs in
     // street blocks, ringed by a patchwork of fields with hedgerows. Each scale fades in before it can alias.
 #ifndef NO_CIV
+    gFarm = 0.;
     if (uCity > 0. && h > uSea + .002 && h < uSea + .25){
       float civ = max(smoothstep(.5, .7, fbm(n*4. + uSeed + 4., 4)), smoothstep(.25, .01, h - uSea)*.7) * smoothstep(.85, .6, lat) * (1. - rockW) * (1. - clamp(snow, 0., 1.));
       float fF = smoothstep(2.5e-4, 7e-5, gFoot);
@@ -286,7 +288,7 @@ vec3 surfaceAlbedo(vec3 n, float h, vec3 N, out vec3 emis, out float shiny, out 
         float edge = min(min(fr.x, 1. - fr.x), min(fr.y, 1. - fr.y)), epx = gFoot*5200.;
         vec3 crop = fh.x < .3 ? vec3(.3, .26, .11) : fh.x < .55 ? uCol[3]*1.2 : fh.x < .75 ? vec3(.2, .15, .1) : vec3(.38, .34, .18);
         float farm = civ * smoothstep(.38, .6, vnoise(n*90. + uSeed)) * (1. - wForest*.8) * fF;
-        c = mix(c, crop * (.85 + .3*fh.y), farm*.8);
+        c = mix(c, crop * (.85 + .3*fh.y), farm*.8); gFarm = farm / max(fF, .01);
         c = mix(c, uCol[7]*.8, farm * smoothstep(.035 + epx, .035 - epx, edge) * .55 * smoothstep(.3, .1, epx));   // hedgerows
       }
       float town = clamp(civ * (smoothstep(.62, .95, vnoise(n*260.)) + smoothstep(.75, 1., vnoise(n*720.))*.6), 0., 1.);
@@ -300,47 +302,65 @@ vec3 surfaceAlbedo(vec3 n, float h, vec3 N, out vec3 emis, out float shiny, out 
           roof = mix(roof, uCol[7], step(.86, bh.z) * .8);                                      // parks
           urb = mix(urb, mix(roof, vec3(.2, .2, .21), smoothstep(.09 + bpx, .09 - bpx, be)), fU);
         }
-        c = mix(c, urb, town * mix(.55, .9, fU));
+        c = mix(c, urb, town * mix(.55, .9, fU)); gFarm = max(gFarm, town);
       }
     }
 #endif
     // grazing herds on living worlds: animals scattered in drifting herds over open grassland, each wandering in its own
     // cell; drawn only where they span a few pixels (low flight), with a short shadow on the sun's far side
-    float fH = smoothstep(2.4e-5, 9e-6, gFoot), fT = smoothstep(7e-6, 2.5e-6, gFoot);
+    float fH = smoothstep(6e-5, 2.2e-5, gFoot), fT = smoothstep(7e-6, 2.5e-6, gFoot);
     vec3 sdir = gSun - n*dot(gSun, n); sdir /= length(sdir) + 1e-4;                     // sun direction along the ground
 #ifndef NO_LIFE
     // single trees close up: sparse over grassland, crowded at the forest edge; each a lit crown with its shadow beside it
-    if (uLife > 1.5 && fT > 0. && t > .003){
-      float dens = mix(.05, .85, wForest) * smoothstep(.3, .46, moist) * smoothstep(.0, .2, temp) * (1. - rockW) * (1. - clamp(snow, 0., 1.));
-      vec3 q = n*60000., ci = floor(q), h3 = hash33(ci + uSeed.zxy*3.1);
+    // two scales: single trees close up, and from higher up the big trees and groves (cross-faded by pixel footprint)
+    float fG = smoothstep(2.6e-5, 9e-6, gFoot);
+    for (int L = 0; L < 2; L++){
+      float sc = L == 0 ? 60000. : 18000., fw = L == 0 ? fT : fG * (1. - fT);
+      if (uLife < 1.5 || fw <= 0. || t <= .003) continue;
+      float dens = mix(L == 0 ? .10 : .16, .92, wForest) * smoothstep(.28, .44, moist) * smoothstep(.0, .2, temp) * (1. - rockW) * (1. - clamp(snow, 0., 1.)) * smoothstep(.25, .05, gFarm);
+      vec3 q = n*sc;
+      q += (vec3(vnoise(q*.16), vnoise(q*.16 + 7.1), vnoise(q*.16 + 3.3)) - .5) * .7;   // break up cell grid rows
+      vec3 ci = floor(q), h3 = hash33(ci + uSeed.zxy*(3.1 + float(L)));
       if (h3.x < dens){
-        vec3 e = q - (ci + .5 + (h3.yzx - .5)*.5); e -= n*dot(e, n);
-        float px = gFoot*60000., rad = .17 + .14*h3.y, el = sqrt(max(dot(gSun, n), .05));
+        vec3 e = q - (ci + .5 + (h3.yzx - .5)*.34); e -= n*dot(e, n);
+        float fT = fw, px = gFoot*sc, rad = .14 + .09*h3.y, el = sqrt(max(dot(gSun, n), .05));
         float crown = smoothstep(rad + px*.6, rad - px*.6, length(e));
-        float shad = smoothstep(rad + px*.6, rad - px*.6, length(e + sdir*rad*(.6 + 1.2*(1. - el)))) * (1. - crown);
+        float shad = smoothstep(rad + px*.6, rad - px*.6, length(e + sdir*min(rad*(.55 + .9*(1. - el)), .10))) * (1. - crown);
         float lit = clamp(dot(e, sdir)/rad, -1., 1.), rim = smoothstep(rad*.5, rad, length(e));
         vec3 fc = uCol[7] * (1.25 + .4*h3.z) * (.75 + .55*lit) * (1. - .3*rim*(1. - lit)) * (1. + .25*smoothstep(.5, .9, vnoise(q*7.)));
-        c = mix(c, c*.42, shad*fT*.85);
+        fc *= mix(vec3(.78, 1.06, .72), vec3(1.18, .96, .78), fract(h3.z*7.3));             // each tree its own shade
+        c = mix(c, c*.32, shad*fT*.9);
         c = mix(c, fc, crown*fT);
       }
     }
     if (uLife > 1.5 && fH > 0.){
-      float herd = smoothstep(.47, .64, vnoise(n*260. + uSeed.zyx + vec3(uTime*.003, 0., 0.))) * (1. - rockW) * (1. - clamp(snow, 0., 1.)) * (1. - wForest) * smoothstep(.0, .02, t) * smoothstep(-.05, .2, temp);
+      // grazing regions, and tight herds within them
+      float herd = smoothstep(.36, .56, vnoise(n*260. + uSeed.zyx + vec3(uTime*.003, 0., 0.))) * smoothstep(.5, .66, vnoise(n*1000. + uSeed.xzy*2.)) * (1. - rockW) * (1. - clamp(snow, 0., 1.)) * (1. - .85*wForest) * smoothstep(.0, .02, t) * smoothstep(-.05, .2, temp);
       if (herd > 0.){
-        vec3 q = n*20000., ci = floor(q), h3 = hash33(ci + uSeed);
-        if (h3.x < herd*.75){
-          float ph = uTime*(.03 + .05*h3.y) + h3.z*6.283;
+        vec3 q = n*9000., ci = floor(q), h3 = hash33(ci + uSeed);
+        if (h3.x < herd){
+          float ph = uTime*(.12 + .18*h3.y) + h3.z*6.283;                                // a slow walk you can see
           vec3 ctr = ci + .5 + (h3.zxy - .5)*.4 + vec3(sin(ph), sin(ph*.7 + 1.), cos(ph))*.14;
           // animals shy away from the spot below a low-flying camera, so a herd parts as you skim over it
-          vec3 aw = ctr - gCamN*20000.; aw -= n*dot(aw, n); float da = length(aw);
+          vec3 aw = ctr - gCamN*9000.; aw -= n*dot(aw, n); float da = length(aw);
           ctr += aw / (da + 1e-4) * .3 * smoothstep(5., .6, da) * fH;
           vec3 e = q - ctr; e -= n*dot(e, n);
           vec3 sd = gSun - n*dot(gSun, n);
-          float px = gFoot*20000.;                                                          // pixel size in cell units
-          float body = smoothstep(.045 + px*.5, .045 - px*.5, length(e*vec3(1., 1.7, 1.)));
-          float shad = smoothstep(.05 + px*.5, .05 - px*.5, length((e + sd*.05)*vec3(1., 1.7, 1.))) * (1. - body);
+          float px = gFoot*9000.;                                                          // pixel size in cell units
+          // a body and a head, facing the herd's heading (each animal turned a little its own way)
+          vec3 t1 = normalize(cross(n, vec3(.3, 1., .2))), t2 = cross(n, t1);
+          float hd = vnoise(n*70. + uSeed.yzx)*12.57 + (h3.y - .5)*1.4;
+          vec3 fw = cos(hd)*t1 + sin(hd)*t2, sw = cross(n, fw);
+          float pw = px*.6;
+          #define ANIMAL(v) max(smoothstep(.05 + pw, .05 - pw, length(vec2(dot(v, fw)*.8, dot(v, sw)*2.))), smoothstep(.022 + pw, .022 - pw, length(vec2(dot(v, fw) - .068, dot(v, sw)))))
+          float body = ANIMAL(e);
+          float shad = ANIMAL(e + sd*.05) * (1. - body);
+          #undef ANIMAL
           c = mix(c, c*.45, shad * fH * .8);
-          c = mix(c, mix(vec3(.09, .065, .045), vec3(.26, .2, .15), h3.y) * (.8 + .5*clamp(dot(e, sd)*14., -.5, 1.)), body * fH);
+          // coats that read against the grass: pale tan, near white, dark brown (a herd mostly one kind)
+          float kind = fract(vnoise(n*70. + uSeed.zxy*1.3)*3. + h3.y*.35);
+          vec3 coat = kind < .45 ? vec3(.56, .45, .31) : kind < .75 ? vec3(.74, .7, .62) : vec3(.2, .13, .08);
+          c = mix(c, coat * (.75 + .25*h3.z) * (.75 + .5*clamp(dot(e, sd)*14., -.5, 1.)), body * fH);
         }
       }
     }

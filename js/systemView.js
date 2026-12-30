@@ -23,7 +23,7 @@ const SystemView = (() => {
       const q = Math.max(s.visR*4, outer*(.08 + r()*.25)), Q = outer*(1.2 + r()*1.1), a = (q + Q)/2, e = (Q - q)/(Q + q);
       const inc = (r() - .5)*1.3, node = r()*TAU, arg = r()*TAU;
       const R = M4mul3(rotY(node), M4mul3(rotX(inc), rotY(arg)));
-      out.push({ a, e, q, R, T: 40*Math.pow(a/6, 1.5), M0: (-.06 + r()*.08)*TAU, retro: r() < .3 ? -1 : 1, size: .6 + r()*.8 });
+      out.push({ a, e, q, R, T: 40*Math.pow(a/6, 1.5) / 5, M0: (-.06 + r()*.08)*TAU, retro: r() < .3 ? -1 : 1, size: .6 + r()*.8 });
     }
     return out;
   }
@@ -41,8 +41,8 @@ const SystemView = (() => {
     gl.useProgram(P_comet.p);
     for (const c of comets){
       const p = cometPos(c, t), v = V.norm(V.sub(cometPos(c, t + .05), p)), r = V.len(p), away = V.scale(p, 1/r);
-      const act = clamp(Math.pow(c.q*1.6 / r, 1.5), 0, 1.4);                  // warms toward the star
-      const L = c.q*2.2*act*c.size, dustDir = V.norm(V.sub(away, V.scale(v, .3)));
+      const act = clamp(Math.pow(c.q*1.6 / r, 1.5), 0, 1.4) * smoothstep(c.q*6, c.q*2.5, r);   // warms toward the star; far out, no tail at all
+      const L = c.q*2.2*act*c.size, dustDir = V.norm(V.sub(away, V.scale(v, .18)));
       setU(P_comet, { uInvVP: invVP, uCam: eye, uHead: p, uIon: V.scale(away, L*1.25), uDust: V.scale(dustDir, L*.8),
                       uComa: c.q*.012*c.size*(.5 + act), uAct: Math.min(act, 1), uPix: 2*Math.tan(FOV/2)/canvas.height, uTime: time });
       drawFull();
