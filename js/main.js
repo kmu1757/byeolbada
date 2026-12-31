@@ -120,14 +120,23 @@ function panel(){
   } else {
     const p = app.star.planets[app.k];
     const gBtn = p.type === 'gas' ? '' : `<button id="pGrav" class="${PlanetView.stats().grav.on ? 'primary' : ''}">${PlanetView.stats().grav.on ? '중력 체험 끄기' : '🪂 중력 체험'}<kbd>Space</kbd></button>`;
+    const poiBtns = p.type === 'gas' ? '' : `<div class="btns" style="margin-top:6px">` +
+      (p.life === 3 ? `<button data-poi="town">🏘 정착지</button>` : '') +
+      (p.life >= 2 ? `<button data-poi="herd">🐾 생태계</button>` : p.life === 1 ? `<button data-poi="herd">🦠 군락</button>` : `<button data-poi="crater">🪨 분화구</button>`) +
+      ((p.type === 'terra' || p.type === 'ocean') ? `<button data-poi="coast">🏖 해안</button>` : '') +
+      `<button data-poi="peak">⛰ 산맥</button></div>`;
     P.innerHTML = `<h2>${p.name}</h2><div class="sub">${PLANET_TYPES[p.type].label} ${lifeTag(p)}</div>
       <div class="desc">${p.desc}</div>${planetTable(p)}
       <div class="slider"><span>시간 흐름</span><input id="pDay" type="range" min="0" max="0.6" step="0.005" value="${PlanetView.daySpeed}"></div>
-      <div class="btns">${gBtn}<button id="pCruise">${PlanetView.cruise ? '자동 비행 끄기' : '자동 비행'}<kbd>F</kbd></button><button id="pOrbit">궤도로 복귀<kbd>Esc</kbd></button></div>`;
+      <div class="btns">${gBtn}<button id="pCruise">${PlanetView.cruise ? '자동 비행 끄기' : '자동 비행'}<kbd>F</kbd></button><button id="pOrbit">궤도로 복귀<kbd>Esc</kbd></button></div>${poiBtns}`;
     $('pDay').oninput = e => PlanetView.daySpeed = +e.target.value;
     if ($('pGrav')) $('pGrav').onclick = () => { const on = PlanetView.toggleGravity(); if (on) toast(`🪂 중력 체험 시작 · ${fmt(p.gravity, 2)} g (Space 점프 · Q/E 해제)`); panel(); };
     $('pCruise').onclick = () => { PlanetView.toggleCruise(); panel(); };
     $('pOrbit').onclick = backToSystem;
+    P.querySelectorAll('button[data-poi]').forEach(el => el.onclick = () => {
+      if (PlanetView.goToPoi(el.dataset.poi)){ Sound.whoosh(); toast(`${el.textContent.trim()} 지점으로 이동했습니다`); }
+      else toast('적합한 지점을 찾지 못했습니다');
+    });
   }
 }
 
@@ -371,13 +380,13 @@ function hud(){
     if (s.grav.on){
       const gv = s.grav, ratio = 1 / gv.g;
       const cmp = ratio > 1.15 ? `지구보다 <b>${fmt(ratio, 1)}배 높게</b> 뜀` : ratio < 0.85 ? `지구보다 <b>${fmt(gv.g, 1)}배 무거움</b>` : '지구와 비슷';
-      H.innerHTML = `🪂 <b>중력 체험</b> · <b>${fmt(gv.g, 2)} g</b> (${fmt(gv.ms2, 2)} m/s²) · ${cmp}<br>` +
-        `높이 <b>${fmt(gv.y, 1)} m</b> · 수직속도 <b>${fmt(gv.vy, 1)} m/s</b> · 예상 체공 ${fmt(gv.expAir, 2)}s / 최고 ${fmt(gv.expPeak, 2)}m` +
-        (gv.lastAir > 0 ? ` · 직전 점프 <b>${fmt(gv.lastAir, 2)}s</b> (${fmt(gv.peakH, 2)}m)` : '') +
-        `<br>Space 점프 · W A S D 지상 이동 · Q/E 또는 휠 확대 시 비행 복귀`;
+      H.innerHTML = `🪂 <b>중력 체험</b>${gv.inWater ? ' · <b>🌊 수면 부유 중</b>' : ''} · <b>${fmt(gv.g, 2)} g</b> (${fmt(gv.ms2, 2)} m/s²) · ${cmp}<br>` +
+        `높이 <b>${fmt(gv.y, 1)} m</b> · 속도 <b>${fmt(gv.vy, 1)} m/s</b> · 예상 ${fmt(gv.expAir, 2)}s / ${fmt(gv.expPeak, 2)}m` +
+        (gv.lastAir > 0 ? ` · 직전 <b>${fmt(gv.lastAir, 2)}s</b> (${fmt(gv.peakH, 2)}m)` : '') +
+        `<br>Space 점프 · WASD 이동 · Q/E·휠 비행 복귀`;
     } else {
-      H.innerHTML = `고도 <b>${s.altKm > 1000 ? fmt(s.altKm) : fmt(s.altKm, 1)} km</b> · ${fmt(Math.abs(s.lat), 1)}°${ns} ${fmt(Math.abs(s.lon), 1)}°${ew} · 태양 고도 <b>${fmt(s.sunElev)}°</b> (${tod})${s.cruise ? ' · <b>자동 비행</b>' : ''}<br>` +
-        `W A S D 비행 · Q/E 하강/상승 · Shift 가속 · Space 중력 체험/점프 · 드래그 ${s.altKm > PlanetView.planet.radiusKm*.25 ? '궤도 이동' : '시선'} · 휠 고도<br>렌더 해상도 ${Math.round(s.scale*100)}%`;
+      H.innerHTML = `고도 <b>${s.altKm > 1000 ? fmt(s.altKm) : fmt(s.altKm, 1)} km</b> · ${fmt(Math.abs(s.lat), 1)}°${ns} ${fmt(Math.abs(s.lon), 1)}°${ew} · 태양 <b>${fmt(s.sunElev)}°</b> (${tod})${s.cruise ? ' · <b>자동 비행</b>' : ''}<br>` +
+        `WASD 비행 · Q/E 고도 · Space 중력 체험 · 해상도 ${Math.round(s.scale*100)}%`;
     }
   }
 }

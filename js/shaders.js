@@ -359,20 +359,24 @@ vec3 surfaceAlbedo(vec3 n, float h, vec3 N, out vec3 emis, out float shiny, out 
         c = mix(c, c*.36, rsh * fR * .85);
         c = mix(c, rcol, rcov * fR);
       }
-      // microbial mats / stromatolite mounds on microbial worlds (so they don't look like plain flat ground)
+      // microbial mats / stromatolite mounds on microbial worlds (vivid ringed colonies so they clearly read as living worlds)
       if (uLife > .5 && uLife < 1.5){
-        float mdens = smoothstep(.35, .55, moist) * smoothstep(.28, .01, t) * (1. - rockW) * .45;
-        vec3 qm = n*16000.;
-        qm += (vec3(vnoise(qm*.17 + 1.3), vnoise(qm*.17 + 8.1), vnoise(qm*.17 + 3.7)) - .5) * .65;
+        float mdens = smoothstep(.22, .48, moist) * smoothstep(.38, .005, t) * (1. - rockW) * .68;
+        vec3 qm = n*10500.;
+        qm += (vec3(vnoise(qm*.17 + 1.3), vnoise(qm*.17 + 8.1), vnoise(qm*.17 + 3.7)) - .5) * .72;
         vec3 cim = floor(qm), hm = hash33(cim + uSeed.zxy*6.1);
         if (hm.x < mdens){
           vec3 em = qm - (cim + .5 + (hm.yzx - .5)*.3); em -= n*dot(em, n);
-          float pxm = gFoot*16000., rm = .11 + .09*hm.y, dm = length(em);
+          float pxm = gFoot*10500., rm = .14 + .1*hm.y, dm = length(em);
           float ring = smoothstep(rm + pxm*.6, rm - pxm*.6, dm);
-          float center = smoothstep(rm*.55 + pxm*.6, rm*.55 - pxm*.6, dm);
-          vec3 mcol = mix(uCol[3]*1.3, mix(vec3(.22, .62, .56), vec3(.72, .44, .22), hm.z), .65);
-          c = mix(c, c*.42, smoothstep(rm + pxm*.6, rm - pxm*.6, length(em + sdir*.06)) * (1. - ring) * fR * .7);
-          c = mix(c, mix(mcol*.7, mcol*1.3, center), ring * fR * .9);
+          float inner = smoothstep(rm*.62 + pxm*.6, rm*.62 - pxm*.6, dm);
+          float core = smoothstep(rm*.3 + pxm*.6, rm*.3 - pxm*.6, dm);
+          vec3 outerC = mix(vec3(.12, .68, .58), vec3(.78, .42, .14), smoothstep(.3, .7, hm.z));
+          vec3 midC = mix(vec3(.88, .66, .2), vec3(.22, .92, .72), hm.y);
+          vec3 mcol = mix(outerC, midC, inner);
+          mcol = mix(mcol, vec3(.96, .88, .62), core * .65);
+          c = mix(c, c*.36, smoothstep(rm + pxm*.6, rm - pxm*.6, length(em + sdir*.07)) * (1. - ring) * fR * .85);
+          c = mix(c, mcol, ring * fR * .95);
         }
       }
     }
@@ -435,12 +439,33 @@ vec3 surfaceAlbedo(vec3 n, float h, vec3 N, out vec3 emis, out float shiny, out 
     return c;
   }
   if (uType == 2){
+    float fD = smoothstep(.0006, .00015, gFoot), nD = mix(.5, vnoise(n*1300. + uSeed.yzx), fD);
+    float fR = smoothstep(4.5e-5, 1.3e-5, gFoot);
     float strata = sin(h*90. + fbm(n*8. + uSeed, 3)*5.)*.5 + .5;
+    float ripple = mix(.5, sin(dot(n, vec3(3200., 900., 2800.)) + nD*6.)*.5 + .5, smoothstep(9e-5, 2.5e-5, gFoot));
     vec3 c = mix(uCol[0], uCol[2], smoothstep(.15, .6, h));
     c = mix(c, uCol[3], strata*.3);
     c = mix(c, uCol[4] * (.8 + .3*strata), smoothstep(.05, .16, slope));
     c = mix(c, uCol[6], smoothstep(.62, .78, nA)*.35);
-    return c * (.86 + nB*.28);
+    c *= (.84 + nB*.28) * (.9 + .18*nD) * (.92 + .14*ripple);
+    if (fR > 0.){
+      vec3 sdir = gSun - n*dot(gSun, n); sdir /= length(sdir) + 1e-4;
+      vec3 qr = n*15000.; qr += (vec3(vnoise(qr*.18), vnoise(qr*.18 + 5.7), vnoise(qr*.18 + 2.9)) - .5) * .7;
+      vec3 cir = floor(qr), hr = hash33(cir + uSeed.yxz*3.9);
+      float rp = smoothstep(.35, .65, vnoise(n*260. + uSeed));
+      if (hr.x < .12 + .35*rp + .25*smoothstep(.04, .14, slope)){
+        vec3 er = qr - (cir + .5 + (hr.yzx - .5)*.32); er -= n*dot(er, n);
+        float pxr = gFoot*15000., rr = .1 + .09*hr.y, elr = sqrt(max(dot(gSun, n), .05));
+        float rcov = smoothstep(rr + pxr*.6, rr - pxr*.6, length(er * vec3(1., 1., 1.2)));
+        float rsh = smoothstep(rr + pxr*.6, rr - pxr*.6, length((er + sdir*min(rr*(.6 + .9*(1. - elr)), .11)) * vec3(1., 1., 1.2))) * (1. - rcov);
+        c = mix(c, c*.34, rsh * fR * .9);
+        c = mix(c, uCol[4] * (.62 + .55*hr.z) * (.75 + .55*clamp(dot(er, sdir)/rr, -1., 1.)), rcov * fR);
+      }
+      if (uLife > .5 && uLife < 1.5 && hr.y < .35 && smoothstep(.04, .15, slope) > .15){
+        c = mix(c, vec3(.65, .36, .18), fR * .35 * smoothstep(.45, .75, nC));
+      }
+    }
+    return c;
   }
   if (uType == 3){
     if (h <= uSea + .001){
@@ -462,6 +487,24 @@ vec3 surfaceAlbedo(vec3 n, float h, vec3 N, out vec3 emis, out float shiny, out 
     if (v < 1.) c = mix(c, uCol[0]*.45, chCover(v, aa, .012 * smoothstep(.5, .7, vnoise(n*44. + uSeed)) * (.4 + slope*6.)));
     shiny = .18 * (1. - smoothstep(.06, .18, slope));
     float nD = mix(.5, vnoise(n*1300. + uSeed.yxz), smoothstep(.0006, .00015, gFoot));
+    float fRI = smoothstep(8e-5, 2e-5, gFoot);
+    if (fRI > 0.){
+      vec3 sdir = gSun - n*dot(gSun, n); sdir /= length(sdir) + 1e-4;
+      vec3 qi = n*13000.; qi += (vec3(vnoise(qi*.18), vnoise(qi*.18 + 4.3), vnoise(qi*.18 + 8.1)) - .5) * .7;
+      vec3 cii = floor(qi), hi = hash33(cii + uSeed.zxy*3.7);
+      if (hi.x < .24 + .2*smoothstep(.04, .14, slope)){
+        vec3 ei = qi - (cii + .5 + (hi.yzx - .5)*.3); ei -= n*dot(ei, n);
+        float pxi = gFoot*13000., ri = .09 + .08*hi.y;
+        float icov = smoothstep(ri + pxi*.6, ri - pxi*.6, length(ei));
+        float ish = smoothstep(ri + pxi*.6, ri - pxi*.6, length(ei + sdir*.09)) * (1. - icov);
+        c = mix(c, c*.42, ish * fRI * .85);
+        c = mix(c, mix(uCol[5]*1.15, vec3(.55, .78, .98), hi.z), icov * fRI * .9);
+        shiny = max(shiny, icov * fRI * .65);
+      }
+      if (uLife > .5 && uLife < 1.5 && hi.y < .3){
+        c = mix(c, vec3(.18, .68, .72), fRI * .4 * smoothstep(.42, .72, nC));
+      }
+    }
     // snow is near white: keep it under the tone curve's shoulder so the relief and its shading still read
     return c * (.9 + nB*.15) * (.92 + .14*nD) * .62;
   }
@@ -498,10 +541,41 @@ vec3 surfaceAlbedo(vec3 n, float h, vec3 N, out vec3 emis, out float shiny, out 
     }
     return mix(c, vec3(dot(c, vec3(.33))), .35) * .55 * (.75 + nB*.5) * (.82 + .36*nD);   // cooled basalt: dark, nearly grey
   }
-  vec3 c = mix(uCol[1], uCol[3], smoothstep(.2, .8, h));            // barren
+  vec3 c = mix(uCol[1], uCol[3], smoothstep(.2, .8, h));            // barren: fine regolith, micro-craters, and strewn boulders
+  float fD = smoothstep(.0006, .00015, gFoot), nD = mix(.5, vnoise(n*1300. + uSeed.yzx), fD);
+  float fG2 = smoothstep(8e-5, 2.2e-5, gFoot);
+  float nE2 = mix(.5, vnoise(n*5200. + uSeed.zxy), fG2);
   c = mix(c, uCol[5], smoothstep(.55, .7, nA)*.25);
   c = mix(c, uCol[4], smoothstep(.06, .2, slope)*.5);
-  return c * (.8 + nB*.35);
+  c *= (.76 + nB*.38) * (.86 + .28*nD) * (.88 + .24*nE2);
+  float fR = smoothstep(9.5e-5, 2.2e-5, gFoot);
+  if (fR > 0.){
+    vec3 sdir = gSun - n*dot(gSun, n); sdir /= length(sdir) + 1e-4;
+    // small impact micro-craters so bare moons look genuinely pockmarked up close
+    vec3 qc = n*4800.; qc += (vec3(vnoise(qc*.22), vnoise(qc*.22 + 3.1), vnoise(qc*.22 + 7.4)) - .5) * .6;
+    vec3 cic = floor(qc), hc = hash33(cic + uSeed.xyz*2.9);
+    if (hc.x < .42){
+      vec3 ec = qc - (cic + .5 + (hc.yzx - .5)*.28); ec -= n*dot(ec, n);
+      float pxc = gFoot*4800., rc = .1 + .12*hc.y, dc = length(ec);
+      float rim = smoothstep(.06 + pxc*.6, 0., abs(dc - rc));
+      float bowl = smoothstep(rc + pxc*.6, rc*.4, dc);
+      float lit = clamp(dot(ec, sdir)/(rc + 1e-4), -1., 1.);
+      c = mix(c, c * (.68 + .28*lit), bowl * fR * .85);
+      c = mix(c, c * (1.18 + .25*lit), rim * fR * .65);
+    }
+    // strewn rocks & boulders with crisp Apollo-like shadows
+    vec3 qr = n*10500.; qr += (vec3(vnoise(qr*.18), vnoise(qr*.18 + 5.7), vnoise(qr*.18 + 2.9)) - .5) * .72;
+    vec3 cir = floor(qr), hr = hash33(cir + uSeed.zxy*5.3);
+    if (hr.x < .32 + .28*smoothstep(.04, .14, slope)){
+      vec3 er = qr - (cir + .5 + (hr.yzx - .5)*.32); er -= n*dot(er, n);
+      float pxr = gFoot*10500., rr = .09 + .1*hr.y, elr = sqrt(max(dot(gSun, n), .05));
+      float rcov = smoothstep(rr + pxr*.6, rr - pxr*.6, length(er * vec3(1., 1., 1.2)));
+      float rsh = smoothstep(rr + pxr*.6, rr - pxr*.6, length((er + sdir*min(rr*(.7 + 1.2*(1. - elr)), .13)) * vec3(1., 1., 1.2))) * (1. - rcov);
+      c = mix(c, c*.22, rsh * fR * .95);
+      c = mix(c, uCol[4] * (.45 + .78*hr.z) * (.62 + .72*clamp(dot(er, sdir)/rr, -1., 1.)), rcov * fR);
+    }
+  }
+  return c;
 }
 float cityLights(vec3 n, float h){
 #ifdef NO_CIV

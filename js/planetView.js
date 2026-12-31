@@ -22,12 +22,13 @@ const PlanetView = (() => {
   let vel = [0,0,0], spin = [0,0], spinAcc = [0,0], held = false, altGoal = null, intro = null;
   // gravity experience mode: drop from low altitude or jump with the planet's real surface gravity (p.g)
   const G_EARTH = 9.80665, V_JUMP = 4.2, GRAV_U = 0.000032;
-  let grav = { on: false, y: 0, vy: 0, grounded: false, airT: 0, lastAir: 0, peakH: 0, curPeak: 0, shake: 0 };
+  let grav = { on: false, y: 0, vy: 0, grounded: false, inWater: false, bobT: 0, airT: 0, lastAir: 0, peakH: 0, curPeak: 0, shake: 0 };
+  const isWaterUnder = () => (planet.type === 'terra' || planet.type === 'ocean') && ground <= planet.vis.sea + .0015;
   function setGravity(on){
     if (!planet || planet.type === 'gas') return false;
     on = !!on;
     if (on === grav.on) return on;
-    grav.on = on; grav.shake = 0; grav.airT = 0; grav.curPeak = 0;
+    grav.on = on; grav.shake = 0; grav.airT = 0; grav.curPeak = 0; grav.bobT = 0; grav.inWater = isWaterUnder();
     if (on){
       cruise = false; flyAnim = null; intro = null; altGoal = null; vel = [0,0,0];
       const rel = Math.max(0, altitude() - minAlt());
@@ -41,8 +42,15 @@ const PlanetView = (() => {
   }
   function jump(){
     if (!planet || planet.type === 'gas') return false;
-    if (!grav.on){ setGravity(true); if (grav.grounded){ grav.vy = V_JUMP; grav.grounded = false; grav.airT = 0; grav.curPeak = 0; } return true; }
-    if (grav.grounded){ grav.vy = V_JUMP; grav.grounded = false; grav.airT = 0; grav.curPeak = 0; return true; }
+    if (!grav.on){
+      setGravity(true);
+      if (grav.grounded){ grav.vy = V_JUMP * (grav.inWater ? .7 : 1); grav.grounded = false; grav.airT = 0; grav.curPeak = 0; Sound.jump(); }
+      return true;
+    }
+    if (grav.grounded || grav.inWater && grav.y < .4){
+      grav.vy = V_JUMP * (grav.inWater ? .7 : 1); grav.grounded = false; grav.airT = 0; grav.curPeak = 0; Sound.jump();
+      return true;
+    }
     return false;
   }
   let VP, invVP;
@@ -87,7 +95,8 @@ const PlanetView = (() => {
       const on = p.vis.atmDen > 0 && r() < mag, lat = (52 + r()*20) * Math.PI/180, tilt = r()*.25, az = r()*TAU;
       aurora = on ? { k: .5 + r()*.7, m: Math.sin(lat), ax: V.norm([Math.sin(tilt)*Math.cos(az), Math.cos(tilt), Math.sin(tilt)*Math.sin(az)]) } : null; }
     vel = [0,0,0]; spin = [0,0]; spinAcc = [0,0]; held = false; altGoal = null; intro = null;
-    grav = { on: false, y: 0, vy: 0, grounded: false, airT: 0, lastAir: 0, peakH: 0, curPeak: 0, shake: 0 };
+    grav = { on: false, y: 0, vy: 0, grounded: false, inWater: false, bobT: 0, airT: 0, lastAir: 0, peakH: 0, curPeak: 0, shake: 0 };
+    nearProps = null;
     if (fence){ gl.deleteSync(fence); fence = null; }
     const r = mulberry32(p.seed);
     bandN = V.norm([r() - .5, 1.3, r() - .5]);
@@ -176,15 +185,17 @@ const PlanetView = (() => {
         if (keys.q || keys.e){ setGravity(false); }
         else {
           const b = viewBasis(), g = Math.max(.02, planet.gravity || 1) * G_EARTH;
-          const ws = 0.00062 * (keys.shift ? 2.2 : 1);
+          grav.inWater = isWaterUnder();
+          const ws = (grav.inWater ? 0.00038 : 0.00062) * (keys.shift ? 2.2 : 1);
           const fwd = V.norm(V.sub(b.dir, V.scale(b.u, V.dot(b.dir, b.u))));
           let mv = [0,0,0];
           if (keys.w) mv = V.add(mv, fwd); if (keys.s) mv = V.sub(mv, fwd);
           if (keys.d) mv = V.add(mv, b.right); if (keys.a) mv = V.sub(mv, b.right);
           vel = V.lerp(vel, V.scale(mv, ws), 1 - Math.exp(-dt*7));
           if (V.len(vel) > 1e-9) cam.P = V.add(cam.P, V.scale(vel, dt));
+          if (grav.grounded && V.len(mv) > 0) grav.bobT += dt * (keys.shift ? 11 : 7.5);
           if (!grav.grounded){
-            grav.vy -= g * dt;
+            grav.vy -= g * (grav.inWater && grav.y < 0 ? .25 : 1) * dt;
             grav.y += grav.vy * dt;
             grav.airT += dt;
             if (grav.y > grav.curPeak) grav.curPeak = grav.y;
@@ -193,10 +204,12 @@ const PlanetView = (() => {
               grav.y = 0; grav.vy = 0; grav.grounded = true;
               grav.lastAir = grav.airT; grav.peakH = grav.curPeak;
               grav.shake = Math.min(1, impact / 10);
+              if (grav.inWater) Sound.splash(); else Sound.land(grav.shake);
             }
           }
           grav.shake *= Math.exp(-dt*9);
-          setAltitude(minAlt() + grav.y * GRAV_U);
+          const bob = grav.grounded && V.len(mv) > 0 ? Math.sin(grav.bobT) * (grav.inWater ? 0.000009 : 0.000005) : 0;
+          setAltitude(minAlt() + grav.y * GRAV_U + Math.max(0, bob));
         }
       }
       if (!grav.on){
@@ -517,21 +530,21 @@ const PlanetView = (() => {
     if (prevDir){ const s = project(V.add(cam.P, V.scale(prevDir, .05))); if (s && s[2] > 0){ sx = s[0] - W/2; sy = s[1] - H/2; } }
     prevDir = b.dir;
     if (Math.hypot(sx, sy) > W) sx = sy = 0;                         // a jump (teleport): no smear
-    const n = Math.round(precip.p.length * amt), wind = Math.sin(time*.13)*.35;
+    const n = Math.round(precip.p.length * amt), wind = Math.sin(time*.17)*.65 + .28;
     const fall = Math.max(.25, Math.cos(Math.asin(clamp(V.dot(b.dir, up()), -1, 1))));   // looking down, drops come at you rather than across
     // the overcast: a grey veil that mutes the colours under heavy rain or snow
-    ctx.fillStyle = `rgba(${snow ? 200 : 120},${snow ? 205 : 128},${snow ? 212 : 140},${(.22*amt).toFixed(3)})`; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = `rgba(${snow ? 200 : 120},${snow ? 205 : 128},${snow ? 212 : 140},${(.18*amt).toFixed(3)})`; ctx.fillRect(0, 0, W, H);
     ctx.lineCap = 'round';
     for (let i = 0; i < n; i++){
       const d = precip.p[i], iz = 1 / d.z;
       if (snow){
-        d.x += (sx + (wind*40 + Math.sin(time*1.3 + d.s)*18) * iz * dt); d.y += sy + 55 * iz * dt * fall;
-      } else { d.x += sx + wind*260*iz*dt; d.y += sy + 900*iz*dt*fall; }
+        d.x += (sx + (wind*55 + Math.sin(time*1.3 + d.s)*22) * iz * dt); d.y += sy + 60 * iz * dt * fall;
+      } else { d.x += sx + wind*380*iz*dt; d.y += sy + 940*iz*dt*fall; }
       if (d.y > H + 20){ d.y -= H + 40; d.x = Math.random()*W; } if (d.y < -20) d.y += H + 40;
       if (d.x > W + 20) d.x -= W + 40; if (d.x < -20) d.x += W + 40;
-      if (snow){ ctx.fillStyle = `rgba(240,244,250,${(.75*amt*(1.1 - d.z)).toFixed(3)})`; ctx.beginPath(); ctx.arc(d.x, d.y, 1.1 + 2.2*(1 - d.z), 0, TAU); ctx.fill(); }
-      else { const L = Math.min(48, 6 + 9*iz) * fall; ctx.strokeStyle = `rgba(205,214,228,${(.2*amt*(1.15 - d.z)).toFixed(3)})`; ctx.lineWidth = .8 + (1 - d.z)*.9;
-        ctx.beginPath(); ctx.moveTo(d.x, d.y); ctx.lineTo(d.x - wind*L*.3, d.y - L); ctx.stroke(); }
+      if (snow){ ctx.fillStyle = `rgba(240,244,250,${(.72*amt*(1.1 - d.z)).toFixed(3)})`; ctx.beginPath(); ctx.arc(d.x, d.y, 1.1 + 2.2*(1 - d.z), 0, TAU); ctx.fill(); }
+      else { const L = Math.min(34, 5 + 7*iz) * fall; ctx.strokeStyle = `rgba(195,210,232,${(.14*amt*(1.15 - d.z)).toFixed(3)})`; ctx.lineWidth = .7 + (1 - d.z)*.7;
+        ctx.beginPath(); ctx.moveTo(d.x, d.y); ctx.lineTo(d.x - wind*L*.55, d.y - L); ctx.stroke(); }
     }
   }
   function project(p){
@@ -658,10 +671,172 @@ const PlanetView = (() => {
     ctx.globalCompositeOperation = 'source-over';
     meteors = meteors.filter(m => m.t < m.dur);
   }
+  // near-field 3D-feel vertical props (trees, boulders, alien spires, microbial mounds, walking aliens) anchored around the camera
+  let nearProps = null;
+  function buildNearProps(){
+    const c = up(), R = V.norm(V.cross(cam.H, c)), H = V.cross(c, R), items = [];
+    const r = mulberry32(hashInt(planet.seed, Math.round(c[0]*1e4), Math.round(c[2]*1e4)));
+    const wet = planet.type === 'terra' || planet.type === 'ocean';
+    const live = wet && planet.life >= 2, civ = wet && planet.life === 3, mic = planet.life === 1;
+    const count = grav.on ? 46 : 32;
+    for (let i = 0; i < count; i++){
+      const ang = r()*TAU, dist = 0.00035 + Math.pow(r(), .85) * 0.0022;
+      const p = V.norm(V.add(c, V.add(V.scale(R, Math.cos(ang)*dist), V.scale(H, Math.sin(ang)*dist))));
+      const roll = r();
+      let kind = 'rock';
+      if (civ && roll < .16) kind = 'alien';
+      else if (civ && roll < .26) kind = 'spire';
+      else if (live && roll < .62) kind = 'tree';
+      else if (mic && roll < .48) kind = 'microbe';
+      else if (planet.type === 'ice' && roll < .45) kind = 'crystal';
+      else if (live && roll < .78) kind = 'grass';
+      items.push({ d: p, kind, s: .55 + r()*1.15, ph: r()*TAU, hue: r(), speed: .00008 + r()*.00012, turn: (r() - .5)*1.2 });
+    }
+    nearProps = { center: c, items };
+  }
+  function drawNearProps(ctx, dt, time){
+    if (!planet || planet.type === 'gas' || !VP || flyAnim) { nearProps = null; return; }
+    const alt = altitude();
+    if (alt > .001 || isWaterUnder()) return;
+    const u = up();
+    if (!nearProps || V.len(V.sub(nearProps.center, u)) > .0022) buildNearProps();
+    const fade = smoothstep(.001, .00032, alt) * (grav.on ? 1 : .78);
+    if (fade < .03) return;
+    const focal = canvas.clientHeight / (2*Math.tan(FOV/2));
+    const sunUp = V.dot(sunDir(), u), day = clamp(smoothstep(-.18, .35, sunUp), .18, 1);
+    const colVeg = planet.vis.col[7] || planet.vis.col[3] || [.15,.3,.15];
+    const colAcc = planet.vis.col[3] || [.3,.5,.3];
+    const colRock = planet.vis.col[4] || [.38,.34,.3];
+    const gr = 1 + ground*HMAX;
+    const list = [];
+    for (const it of nearProps.items){
+      if (it.kind === 'alien'){
+        const w = V.norm(V.cross(it.d, [0,1,0]));
+        const dir = V.add(V.scale(w, Math.sin(time*.25 + it.ph)), V.scale(V.cross(it.d, w), Math.cos(time*.25 + it.ph)));
+        it.d = V.norm(V.add(it.d, V.scale(dir, it.speed * dt)));
+      }
+      const base = V.scale(it.d, gr);
+      const s = project(base); if (!s || s[2] <= 0 || s[0] < -80 || s[0] > canvas.clientWidth + 80) continue;
+      list.push({ it, s, base });
+    }
+    list.sort((a, b) => b.s[2] - a.s[2]);
+    const rgb = (c, m = 1) => `rgb(${Math.round(clamp(c[0]*m*day*255,0,255))},${Math.round(clamp(c[1]*m*day*255,0,255))},${Math.round(clamp(c[2]*m*day*255,0,255))})`;
+    ctx.save(); ctx.globalAlpha = fade;
+    for (const { it, s, base } of list){
+      const px = (0.00018 * it.s / s[2]) * focal;
+      if (px < 1.5 || px > 240) continue;
+      const sway = Math.sin(time*1.4 + it.ph) * px * .06;
+      const x = s[0], y = s[1];
+      if (it.kind === 'tree'){
+        // ground shadow
+        ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.beginPath(); ctx.ellipse(x + px*.16, y, px*.52, px*.14, 0, 0, TAU); ctx.fill();
+        // trunk
+        ctx.strokeStyle = rgb(colRock, .55); ctx.lineWidth = Math.max(1.2, px*.11);
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + sway*.4, y - px*.62); ctx.stroke();
+        // layered alien canopy
+        ctx.fillStyle = rgb(colVeg, 1.05); ctx.beginPath(); ctx.ellipse(x + sway, y - px*.78, px*.48, px*.34, 0, 0, TAU); ctx.fill();
+        ctx.fillStyle = rgb(it.hue > .78 ? colAcc : colVeg, 1.45); ctx.beginPath(); ctx.ellipse(x - px*.1 + sway, y - px*.92, px*.34, px*.22, 0, 0, TAU); ctx.fill();
+      } else if (it.kind === 'rock'){
+        ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.beginPath(); ctx.ellipse(x + px*.14, y, px*.42, px*.11, 0, 0, TAU); ctx.fill();
+        ctx.fillStyle = rgb(colRock, .88 + .35*it.hue);
+        ctx.beginPath(); ctx.moveTo(x - px*.34, y); ctx.lineTo(x - px*.2, y - px*.32); ctx.lineTo(x + px*.08, y - px*.42); ctx.lineTo(x + px*.34, y - px*.18); ctx.lineTo(x + px*.38, y); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = rgb(colRock, 1.35);
+        ctx.beginPath(); ctx.moveTo(x - px*.2, y - px*.32); ctx.lineTo(x + px*.08, y - px*.42); ctx.lineTo(x + px*.02, y - px*.16); ctx.closePath(); ctx.fill();
+      } else if (it.kind === 'crystal'){
+        ctx.fillStyle = 'rgba(180,225,255,.72)';
+        ctx.beginPath(); ctx.moveTo(x - px*.14, y); ctx.lineTo(x + sway*.3, y - px*.85); ctx.lineTo(x + px*.18, y); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = 'rgba(235,248,255,.85)';
+        ctx.beginPath(); ctx.moveTo(x + px*.1, y); ctx.lineTo(x + px*.26, y - px*.52); ctx.lineTo(x + px*.32, y); ctx.closePath(); ctx.fill();
+      } else if (it.kind === 'microbe'){
+        // subtle vertical glowing spore stalks (no flat floating oval duplicating the shader's colonies)
+        ctx.strokeStyle = it.hue < .5 ? 'rgba(62,224,198,.72)' : 'rgba(238,162,74,.72)';
+        ctx.lineWidth = Math.max(1.1, px*.045);
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + sway*.5, y - px*.28); ctx.stroke();
+        ctx.fillStyle = 'rgba(255,244,186,.86)';
+        ctx.beginPath(); ctx.arc(x + sway*.5, y - px*.3, Math.max(1.2, px*.055), 0, TAU); ctx.fill();
+      } else if (it.kind === 'spire'){
+        ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.beginPath(); ctx.ellipse(x + px*.2, y, px*.34, px*.09, 0, 0, TAU); ctx.fill();
+        ctx.fillStyle = rgb(colRock, 1.05);
+        ctx.beginPath(); ctx.moveTo(x - px*.2, y); ctx.lineTo(x, y - px*1.45); ctx.lineTo(x + px*.2, y); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = `rgba(120,235,255,${(.75*day + .25).toFixed(2)})`;
+        ctx.beginPath(); ctx.arc(x, y - px*1.45, Math.max(1.2, px*.08), 0, TAU); ctx.fill();
+      } else if (it.kind === 'alien'){
+        const hop = Math.abs(Math.sin(time*4.5 + it.ph)) * px * .07;
+        const step = Math.sin(time*4.5 + it.ph) * px * .06;
+        ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.beginPath(); ctx.ellipse(x, y, px*.18, px*.05, 0, 0, TAU); ctx.fill();
+        // slender stride legs
+        ctx.strokeStyle = 'rgba(30,36,48,.85)'; ctx.lineWidth = Math.max(1, px*.035);
+        ctx.beginPath(); ctx.moveTo(x - px*.04, y - px*.14); ctx.lineTo(x - px*.05 + step, y); ctx.moveTo(x + px*.04, y - px*.14); ctx.lineTo(x + px*.05 - step, y); ctx.stroke();
+        // mantled body + glowing visor head
+        ctx.fillStyle = it.hue > .5 ? 'rgba(228,238,248,.92)' : 'rgba(92,226,218,.9)';
+        ctx.beginPath(); ctx.ellipse(x, y - px*.28 - hop, px*.11, px*.19, 0, 0, TAU); ctx.fill();
+        ctx.beginPath(); ctx.arc(x, y - px*.54 - hop, Math.max(1.6, px*.095), 0, TAU); ctx.fill();
+        ctx.fillStyle = it.hue > .5 ? 'rgba(86,238,255,.95)' : 'rgba(255,212,118,.95)';
+        ctx.beginPath(); ctx.arc(x + px*.025, y - px*.55 - hop, Math.max(.8, px*.035), 0, TAU); ctx.fill();
+      } else { // grass tufts
+        ctx.strokeStyle = rgb(colAcc, 1.25); ctx.lineWidth = Math.max(1, px*.04);
+        ctx.beginPath();
+        ctx.moveTo(x - px*.08, y); ctx.lineTo(x - px*.16 + sway, y - px*.28);
+        ctx.moveTo(x, y); ctx.lineTo(x + sway, y - px*.36);
+        ctx.moveTo(x + px*.08, y); ctx.lineTo(x + px*.16 + sway, y - px*.25);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+  function drawFlightHUD(ctx){
+    if (!planet || document.body.classList.contains('photo') || flyAnim) return;
+    const W = canvas.clientWidth, H = canvas.clientHeight;
+    // subtle top-centre heading compass with sun marker
+    const u = up(), [N, E] = northEast(u);
+    const head = Math.atan2(V.dot(cam.H, E), V.dot(cam.H, N));
+    const cw = Math.min(260, W * .42), cx = (W - cw) / 2, cy = 22;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(180,210,255,.26)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + cw, cy); ctx.stroke();
+    ctx.fillStyle = 'rgba(225,235,250,.7)'; ctx.font = '10px "Malgun Gothic", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+    const dirs = [['N',0],['E',Math.PI/2],['S',Math.PI],['W',-Math.PI/2]];
+    for (const [lbl, a] of dirs){
+      let d = a - head; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU;
+      if (Math.abs(d) > 1.25) continue;
+      const x = W/2 + (d / 1.25) * (cw/2);
+      ctx.fillText(lbl, x, cy - 3);
+      ctx.beginPath(); ctx.moveTo(x, cy); ctx.lineTo(x, cy + 4); ctx.stroke();
+    }
+    // sun direction tick
+    const sd = sunDir(), sh = Math.atan2(V.dot(sd, E), V.dot(sd, N));
+    let ds = sh - head; while (ds > Math.PI) ds -= TAU; while (ds < -Math.PI) ds += TAU;
+    if (Math.abs(ds) <= 1.25){
+      const sx = W/2 + (ds / 1.25) * (cw/2);
+      ctx.fillStyle = 'rgba(255,214,132,.9)'; ctx.beginPath(); ctx.arc(sx, cy, 3, 0, TAU); ctx.fill();
+    }
+    // gravity jump-height gauge on the left edge when in gravity mode
+    if (grav.on){
+      const gVal = Math.max(.02, planet.gravity || 1), maxH = Math.max(1.2, (V_JUMP*V_JUMP)/(2*gVal*G_EARTH) * 1.15);
+      const gh = 110, gx = 24, gy = H/2 - gh/2;
+      ctx.fillStyle = 'rgba(8,12,22,.48)'; ctx.fillRect(gx - 3, gy - 4, 14, gh + 8);
+      ctx.strokeStyle = 'rgba(160,195,255,.35)'; ctx.strokeRect(gx - 3, gy - 4, 14, gh + 8);
+      const frac = clamp(grav.y / maxH, 0, 1);
+      ctx.fillStyle = grav.inWater ? 'rgba(90,210,255,.85)' : 'rgba(140,235,175,.88)';
+      ctx.fillRect(gx, gy + gh*(1 - frac), 8, gh*frac);
+      ctx.fillStyle = 'rgba(230,240,255,.78)'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText(`${grav.y.toFixed(1)}m`, gx + 16, gy + gh*(1 - frac));
+      // fast-fall wind vignette
+      if (grav.vy < -5){
+        const k = clamp((-grav.vy - 5)/16, 0, .45);
+        const vg = ctx.createRadialGradient(W/2, H/2, Math.min(W, H)*.25, W/2, H/2, Math.max(W, H)*.65);
+        vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, `rgba(180,215,255,${k.toFixed(3)})`);
+        ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+      }
+    }
+    ctx.restore();
+  }
   function drawWildlife(ctx, dt, time){
     drawMeteors(ctx, dt, time);
     drawEruptions(ctx, time);
     drawWeather(ctx, dt, time);
+    drawNearProps(ctx, dt, time);
+    drawFlightHUD(ctx);
     if (weather().rain > .5) { flock = null; return; }               // birds shelter from heavy rain
     if (!planet || planet.life < 2 || !VP || planet.vis.atmDen <= 0) { flock = null; return; }
     const alt = altitude(), u = up(), sunUp = V.dot(sunDir(), u);
@@ -742,7 +917,7 @@ const PlanetView = (() => {
     const gVal = Math.max(.02, planet.gravity || 1);
     return { altKm: displayAltKm(), lat, lon, sunElev: elev, scale: Math.min(scale, Math.min(1, Math.sqrt(maxPix / (canvas.width*canvas.height)))),
              cruise, flying: !!flyAnim, gpuMs, bakeMs, baked, timer: timer.supported, cubeBits: cube.bits, taa: TAA_OK, low: target ? [target.w, target.h] : null,
-             grav: { on: grav.on, y: grav.y, vy: grav.vy, g: gVal, ms2: gVal*G_EARTH, grounded: grav.grounded, lastAir: grav.lastAir, peakH: grav.peakH,
+             grav: { on: grav.on, y: grav.y, vy: grav.vy, g: gVal, ms2: gVal*G_EARTH, grounded: grav.grounded, inWater: grav.inWater, lastAir: grav.lastAir, peakH: grav.peakH,
                      expAir: 2*V_JUMP/(gVal*G_EARTH), expPeak: (V_JUMP*V_JUMP)/(2*gVal*G_EARTH) } };
   }
   // the current view, for shareable links: altitude above the unit sphere, position, pitch, heading, time of day
@@ -752,9 +927,23 @@ const PlanetView = (() => {
   function sunTo(elev){ const u = up(), b = sunAng; let best = b, bd = 1e9;
     for (let d = 0; d < TAU; d += .003){ sunAng = b + d; const e = Math.asin(clamp(V.dot(sunDir(), u), -1, 1)) * 180/Math.PI; if (Math.abs(e - elev) < bd){ bd = Math.abs(e - elev); best = sunAng; } }
     sunAng = best; histValid = false; }
+  // jump straight to a point of interest so players never wander empty plains blindly
+  function goToPoi(kind){
+    if (!baked || !planet || planet.type === 'gas') return null;
+    const sd = (kind === 'town' ? 11 : kind === 'coast' ? 23 : kind === 'peak' ? 37 : 53) + (planet.seed & 255);
+    let spot = null, alt = .00045, pitch = -.16;
+    if (kind === 'coast') { spot = findSpots(.0006, .008, .9, 1, sd)[0]; alt = .0008; pitch = -.18; }
+    else if (kind === 'peak') { spot = findSpots(.08, .6, 1.0, 1, sd)[0] || findSpots(.03, .6, 1.1, 1, sd)[0]; alt = .0014; pitch = -.2; }
+    else if (kind === 'town') { spot = findSpots(.003, .035, .62, 1, sd)[0] || findSpots(.001, .08, .9, 1, sd)[0]; alt = .00045; pitch = -.16; }
+    else if (kind === 'herd') { spot = findSpots(.004, .055, .75, 1, sd)[0] || findSpots(.001, .08, .9, 1, sd)[0]; alt = .0004; pitch = -.15; }
+    else { spot = findSpots(.01, .15, .95, 1, sd)[0] || { d: up(), h: ground }; alt = .0004; pitch = -.15; }
+    if (!spot) return null;
+    placeAt(spot, alt, pitch); sunTo(28); nearProps = null;
+    return spot;
+  }
   return { get fovDeg(){ return FOV*180/Math.PI; }, set fovDeg(v){ FOV = clamp(v, 20, 100)*Math.PI/180; histValid = false; }, get ev(){ return EV; }, set ev(v){ EV = clamp(v, -3, 3); },
            weather, get shower(){ return shower; }, get meteors(){ return meteors.length; }, get vents(){ return vents && vents.p === planet ? vents.list : null; }, get cloudOver(){ return cloudOver; }, view, sunTo, get upDir(){ return up(); }, set maxPix(v){ maxPix = v; }, set gpuBudget(v){ gpuBudget = v; }, setCruise(v){ cruise = !!v; },
-           init, enter, update, render, drawWildlife, ambience, findSpots, placeAt, drag, release, wheel, diveTo, adapt, stats, prepare, ready: () => !!(planetProg(planet || { vis: { type: TYPE_ID.terra }, type: 'terra', life: 2 }).poll() && P_probe.poll() && P_bake.poll() && P_resolve.poll()),
+           init, enter, update, render, drawWildlife, ambience, findSpots, placeAt, goToPoi, drag, release, wheel, diveTo, adapt, stats, prepare, ready: () => !!(planetProg(planet || { vis: { type: TYPE_ID.terra }, type: 'terra', life: 2 }).poll() && P_probe.poll() && P_bake.poll() && P_resolve.poll()),
            get planet(){ return planet; }, get star(){ return star; },
            toggleCruise(){ cruise = !cruise; return cruise; }, get cruise(){ return cruise; },
            toggleGravity(){ return setGravity(!grav.on); }, setGravity, jump, get gravOn(){ return grav.on; },

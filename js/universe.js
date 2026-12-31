@@ -226,9 +226,15 @@ function makePlanet(star, k, a, hz, r, forceHab){
   else if (Teq > 165) type = pickW(r, [['ice',.4],['terra',.15],['barren',.2],['desert',.1],['gas',.15]]);
   else type = pickW(r, [['gas',.58],['ice',.32],['barren',.1]]);
   const gas = type === 'gas';
-  const radiusKm = gas ? 24000 + r()*60000 : type === 'barren' ? 1500 + r()*4500 : 3200 + r()*6200;
-  const density = gas ? .7 + r()*.9 : 3.5 + r()*2.5;
-  const gravity = density/5.5 * radiusKm/6371; // in g
+  // wider mass/density range so players experience real low-g moons (~0.14g) and heavy super-Earths (~2.6g)
+  const sizeRoll = r();
+  const radiusKm = gas ? 24000 + r()*60000
+                 : type === 'barren' ? (sizeRoll < .35 ? 1200 + r()*1600 : 2200 + r()*4800)
+                 : sizeRoll < .16 ? 2100 + r()*1600
+                 : sizeRoll > .84 ? 9000 + r()*4200
+                 : 3600 + r()*5800;
+  const density = gas ? .7 + r()*.9 : (sizeRoll > .84 ? 5.2 + r()*2.2 : 3.2 + r()*2.6);
+  const gravity = clamp(density/5.5 * radiusKm/6371, gas ? .4 : .12, gas ? 3.2 : 2.8); // in g
   let tempC = Teq - 273 + (type === 'terra' ? 15 : type === 'ocean' ? 10 : type === 'lava' ? 250 : type === 'desert' ? 25 : 0) + gauss(r)*8;
   const name = `${star.name} ${ROMAN[k]}`;
   const p = { k, name, type, a, Teq, tempC, radiusKm, gravity, seed: hashInt(star.seed, k, 9),
@@ -304,11 +310,19 @@ function visualParams(p, r, star){
 function describe(p, r){
   const v = p.vis, s = [];
   const veg = v.col[3] ? v.col[3] : [0,0,0];
-  const vegName = veg[2] > veg[1] && veg[0] > veg[1] ? '보랏빛' : veg[0] > veg[1]*1.2 ? '붉은' : veg[2] > veg[1] ? '푸른' : '초록';
+  const sea = v.col[1] ? v.col[1] : [0,0,0];
+  const vegName = veg[2] > veg[1]*1.08 && veg[0] > veg[1]*1.05 ? '보랏빛'
+                : veg[0] > veg[1]*1.25 && veg[1] > veg[2]*1.25 ? '호박빛'
+                : veg[0] > veg[1]*1.2 ? '붉은'
+                : veg[1] > veg[0]*1.15 && veg[2] > veg[0]*1.15 ? '청록빛'
+                : veg[2] > veg[1]*1.08 ? '푸른'
+                : '초록';
+  const seaTone = sea[1] > sea[2]*1.05 ? '청록빛 바다' : sea[0] > sea[1]*1.15 ? '황갈빛 바다' : sea[0] > sea[1] && sea[2] > sea[1] ? '보랏빛 바다' : '푸른 바다';
   switch (p.type){
-    case 'terra': s.push(pick(r, ['대륙과 바다가 어우러진 온화한 세계입니다.','넓은 대양 사이로 대륙이 흩어져 있는 행성입니다.','산맥이 대륙을 가로지르는 푸른 행성입니다.']));
-      if (p.life >= 2) s.push(`대륙 곳곳에 ${vegName} 식생이 퍼져 있습니다.`); break;
-    case 'ocean': s.push(pick(r, ['행성 전체가 깊은 바다로 덮여 있고, 작은 섬들만 드문드문 솟아 있습니다.','끝없는 수평선의 물의 세계입니다.'])); break;
+    case 'terra': s.push(pick(r, [`대륙과 ${seaTone}가 어우러진 온화한 세계입니다.`,'넓은 대양 사이로 대륙이 흩어져 있는 행성입니다.',`산맥이 대륙을 가로지르며 ${seaTone}를 품은 행성입니다.`]));
+      if (p.life >= 2) s.push(`대륙 곳곳에 ${vegName} 식생과 숲이 퍼져 있습니다.`); break;
+    case 'ocean': s.push(pick(r, [`행성 전체가 깊은 ${seaTone}로 덮여 있고, 작은 섬들만 드문드문 솟아 있습니다.`,'끝없는 수평선의 물의 세계입니다.']));
+      if (p.life >= 2) s.push(`섬 곳곳에 ${vegName} 식생이 자리 잡고 있습니다.`); break;
     case 'desert': s.push(pick(r, ['메마른 모래 바다와 깊은 협곡이 이어지는 행성입니다.','바람이 깎아낸 고원과 모래 언덕의 세계입니다.'])); break;
     case 'ice': s.push(pick(r, ['두꺼운 얼음이 지표를 덮고 있습니다. 얼음 아래에 바다가 있을지도 모릅니다.','빙하와 설원이 끝없이 펼쳐진 차가운 세계입니다.'])); break;
     case 'lava': s.push(pick(r, ['별에 너무 가까워 지표가 녹아 흐르고 있습니다.','갈라진 현무암 지각 사이로 용암이 빛나는 지옥 같은 세계입니다.'])); break;
@@ -317,16 +331,18 @@ function describe(p, r){
       if (p.rings) s.push('얇고 넓은 고리를 두르고 있습니다.'); break;
   }
   if (p.life >= 2){
-    if (p.type === 'terra') s.push(pick(r, ['초원에는 무리 지어 풀을 뜯으며 이동하는 동물들이 있고, 낮은 하늘에는 새 떼가 날아다닙니다.','낮게 날면 초원을 가로지르는 동물 무리와 하늘을 선회하는 새 떼를 볼 수 있습니다.']));
+    if (p.type === 'terra' || p.type === 'ocean') s.push(pick(r, ['초원에는 무리 지어 이동하는 동물들이 있고, 낮은 하늘에는 새 떼가 날아다닙니다.','낮게 날면 초원을 가로지르는 동물 무리와 하늘을 선회하는 새 떼를 볼 수 있습니다.']));
     s.push('연안에서는 플랑크톤이 번성해 바다 빛이 바뀌고, 밤바다는 생물 발광으로 푸르게 빛납니다.');
   }
-  if (p.life === 1) s.push('미생물 흔적이 감지됩니다.');
-  if (p.life === 3) s.push('밤이 되는 쪽에서 규칙적으로 배치된 불빛이 관측됩니다. 문명의 신호입니다.');
+  if (p.life === 1) s.push(p.type === 'ice' ? '얼음 틈과 습지대에 외계 미생물 군락이 번식하고 있습니다.' : p.type === 'desert' ? '바위와 그늘진 계곡에 건조성 미생물 흔적이 보입니다.' : '습지와 연안에 알록달록한 미생물 매트와 군락이 퍼져 있습니다.');
+  if (p.life === 3) s.push('낮에는 정착지와 유기적인 경작지 사이를 오가는 외계인들이 보이고, 밤에는 불빛이 도시를 밝힙니다.');
   return s.join(' ');
 }
 function atmoText(p, r){
   if (p.vis.atmDen === 0) return '거의 없음';
-  return { terra:'질소 · 산소', ocean:'질소 · 산소 · 수증기', desert:'이산화탄소 · 질소 (희박)', ice:'질소 · 메탄 (희박)', lava:'이산화황 · 이산화탄소 (짙음)', gas:'수소 · 헬륨' }[p.type];
+  const a = p.vis.atm || [0,0,1];
+  const tint = a[0] > a[2]*1.25 ? ' (황색 연무)' : a[0] > a[1]*1.3 && a[2] > a[1]*1.2 ? ' (보라 산란)' : a[1] > a[2]*1.1 ? ' (청록 연무)' : '';
+  return ({ terra:'질소 · 산소', ocean:'질소 · 산소 · 수증기', desert:'이산화탄소 · 질소 (희박)', ice:'질소 · 메탄 (희박)', lava:'이산화황 · 이산화탄소 (짙음)', gas:'수소 · 헬륨' }[p.type]) + tint;
 }
 
 // system-view geometry (visual, not to scale)

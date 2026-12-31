@@ -145,6 +145,29 @@ const Sound = (() => {
     deep.ng.gain.setTargetAtTime(on ? neb*.06 : 0, now, .8);
     deep.parts.forEach((p, i) => p.g.gain.setTargetAtTime(.3 + .7*Math.max(0, Math.sin(deep.t*(.11 + i*.037) + p.ph)), now, .5));
   }
+  function jump(){
+    if (!started || !on) return;
+    const now = ac.currentTime, o = ac.createOscillator(), g = ac.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(140, now); o.frequency.exponentialRampToValueAtTime(340, now + .14);
+    g.gain.setValueAtTime(.14, now); g.gain.exponentialRampToValueAtTime(.0001, now + .16);
+    o.connect(g).connect(master); o.start(now); o.stop(now + .18);
+  }
+  function land(k = .5){
+    if (!started || !on) return;
+    const now = ac.currentTime, o = ac.createOscillator(), g = ac.createGain(), v = clamp(k, .15, 1);
+    o.type = 'triangle'; o.frequency.setValueAtTime(95 + 30*v, now); o.frequency.exponentialRampToValueAtTime(36, now + .16);
+    g.gain.setValueAtTime(.22*v, now); g.gain.exponentialRampToValueAtTime(.0001, now + .19);
+    o.connect(g).connect(master); o.start(now); o.stop(now + .21);
+  }
+  function splash(){
+    if (!started || !on) return;
+    const now = ac.currentTime, len = Math.floor(ac.sampleRate * .42), buf = ac.createBuffer(1, len, ac.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random()*2 - 1) * Math.pow(1 - i/len, 1.8);
+    const src = ac.createBufferSource(); src.buffer = buf;
+    const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.setValueAtTime(900, now); f.frequency.exponentialRampToValueAtTime(280, now + .38); f.Q.value = .9;
+    const g = ac.createGain(); g.gain.setValueAtTime(.22, now); g.gain.exponentialRampToValueAtTime(.0001, now + .4);
+    src.connect(f).connect(g).connect(master); src.start(now);
+  }
   function toggle(){ on = !on; if (started) master.gain.setTargetAtTime(on ? .9 : 0, ac.currentTime, .2); return on; }
-  return { start, setMood, setWind, warp, blip, whoosh, tick, ambience, space, toggle, get on(){ return on; } };
+  return { start, setMood, setWind, warp, blip, whoosh, tick, ambience, space, jump, land, splash, toggle, get on(){ return on; } };
 })();
