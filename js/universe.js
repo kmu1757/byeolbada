@@ -251,17 +251,28 @@ function visualParams(p, r, star){
   const v = { type: TYPE_ID[p.type], seed: [r()*100, r()*100, r()*100], sea: .5, mount: .5, crater: 0, cloud: 0, city: 0,
               atm: [0,0,0], atmDen: 0, cloudCol: [1,1,1], col: [], ringCol: [0,0,0], warp: r() };
   const jitter = (c, j = .06) => c.map(x => clamp(x + (r() - .5)*j, 0, 1));
-  // alien vegetation stays dark and muted like real foliage (bright, saturated pinks read as paint, not plants)
-  const veg = r() < .25 ? hsl(r(), .3, .12) : r() < .2 ? [.15,.065,.13] : jitter([.12,.25,.075], .1);
+  // alien vegetation stays muted like real foliage (bright, saturated hues read as paint), with wide exoplanet variety
+  const vh = r();
+  const veg = vh < .22 ? jitter([.12,.25,.075], .08)                       // Earth-like olive/green (~22%)
+            : vh < .40 ? hsl(.46 + r()*.12, .34 + r()*.14, .14 + r()*.05)  // teal / cyan kelp-forest
+            : vh < .56 ? hsl(.06 + r()*.09, .42 + r()*.16, .16 + r()*.06)  // amber / copper / rust savanna
+            : vh < .72 ? hsl(.78 + r()*.16, .32 + r()*.15, .14 + r()*.05)  // plum / violet / crimson alien flora
+            : vh < .86 ? hsl(.60 + r()*.12, .30 + r()*.14, .15 + r()*.05)  // indigo / slate-blue foliage
+            : hsl(r(), .26 + r()*.14, .18 + r()*.06);                      // wild muted exoplanet hue
+  // exoplanet sea, beach, and sky variations so worlds don't all look like Earth
+  const seaMode = r();
+  const seaDeep = seaMode < .32 ? [.015,.05,.16] : seaMode < .58 ? [.01,.075,.11] : seaMode < .78 ? [.04,.025,.12] : [.06,.045,.035];
+  const seaShallow = seaMode < .32 ? [.04,.2,.38] : seaMode < .58 ? [.03,.26,.31] : seaMode < .78 ? [.14,.1,.32] : [.18,.14,.09];
+  const beachCol = r() < .35 ? [.76,.70,.52] : r() < .5 ? [.62,.58,.64] : [.58,.42,.34];
+  const atmCol = r() < .32 ? [.20,.45,1.0] : r() < .5 ? [.24,.62,.78] : r() < .68 ? [.55,.35,1.0] : r() < .84 ? [.92,.58,.36] : [.35,.72,.58];
   switch (p.type){
     case 'terra':
-      v.sea = .48 + r()*.1; v.mount = .5 + r()*.5; v.cloud = .45 + r()*.25; v.atm = [.20,.45,1.0]; v.atmDen = 1;
-      v.col = [[.015,.05,.16],[.04,.2,.38],[.76,.70,.52],veg,jitter([.36,.31,.24]),[.94,.95,.98],jitter([.62,.52,.32]),veg.map(x=>x*.6)];
-      if (r() < .2) v.atm = [.55,.35,1.0];
+      v.sea = .48 + r()*.1; v.mount = .5 + r()*.5; v.cloud = .45 + r()*.25; v.atm = jitter(atmCol, .1); v.atmDen = 1;
+      v.col = [jitter(seaDeep, .03), jitter(seaShallow, .05), jitter(beachCol, .06), veg, jitter([.36,.31,.24], .12), [.94,.95,.98], jitter([.62,.52,.32], .14), veg.map(x=>x*.58)];
       v.city = p.life === 3 ? 1 : 0; break;
     case 'ocean':
-      v.sea = .72 + r()*.1; v.mount = .4; v.cloud = .55 + r()*.25; v.atm = [.18,.5,1.0]; v.atmDen = 1.15;
-      v.col = [[.01,.04,.18],[.03,.25,.45],[.8,.75,.58],veg,[.35,.3,.25],[.95,.96,1],[.7,.62,.45],veg];
+      v.sea = .72 + r()*.1; v.mount = .4; v.cloud = .55 + r()*.25; v.atm = jitter(atmCol, .1); v.atmDen = 1.15;
+      v.col = [jitter(seaDeep, .03), jitter(seaShallow, .05), jitter(beachCol, .06), veg, jitter([.35,.3,.25], .12), [.95,.96,1], jitter([.7,.62,.45], .14), veg.map(x=>x*.62)];
       v.city = p.life === 3 ? 1 : 0; break;
     case 'desert': {
       const base = r() < .5 ? [.82,.52,.30] : r() < .5 ? [.86,.72,.48] : [.7,.38,.28];

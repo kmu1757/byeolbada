@@ -119,11 +119,13 @@ function panel(){
     P.querySelectorAll('.prow[data-k]').forEach(el => el.onclick = () => { SystemView.select(+el.dataset.k); Sound.blip(660); panel(); });
   } else {
     const p = app.star.planets[app.k];
+    const gBtn = p.type === 'gas' ? '' : `<button id="pGrav" class="${PlanetView.stats().grav.on ? 'primary' : ''}">${PlanetView.stats().grav.on ? '중력 체험 끄기' : '🪂 중력 체험'}<kbd>Space</kbd></button>`;
     P.innerHTML = `<h2>${p.name}</h2><div class="sub">${PLANET_TYPES[p.type].label} ${lifeTag(p)}</div>
       <div class="desc">${p.desc}</div>${planetTable(p)}
       <div class="slider"><span>시간 흐름</span><input id="pDay" type="range" min="0" max="0.6" step="0.005" value="${PlanetView.daySpeed}"></div>
-      <div class="btns"><button id="pCruise">${PlanetView.cruise ? '자동 비행 끄기' : '자동 비행'}<kbd>F</kbd></button><button id="pOrbit">궤도로 복귀<kbd>Esc</kbd></button></div>`;
+      <div class="btns">${gBtn}<button id="pCruise">${PlanetView.cruise ? '자동 비행 끄기' : '자동 비행'}<kbd>F</kbd></button><button id="pOrbit">궤도로 복귀<kbd>Esc</kbd></button></div>`;
     $('pDay').oninput = e => PlanetView.daySpeed = +e.target.value;
+    if ($('pGrav')) $('pGrav').onclick = () => { const on = PlanetView.toggleGravity(); if (on) toast(`🪂 중력 체험 시작 · ${fmt(p.gravity, 2)} g (Space 점프 · Q/E 해제)`); panel(); };
     $('pCruise').onclick = () => { PlanetView.toggleCruise(); panel(); };
     $('pOrbit').onclick = backToSystem;
   }
@@ -366,8 +368,17 @@ function hud(){
     const s = PlanetView.stats();
     const tod = s.sunElev > 8 ? '낮' : s.sunElev > -6 ? (s.sunElev > 0 ? '해질녘' : '박명') : '밤';
     const ns = s.lat >= 0 ? 'N' : 'S', ew = s.lon >= 0 ? 'E' : 'W';
-    H.innerHTML = `고도 <b>${s.altKm > 1000 ? fmt(s.altKm) : fmt(s.altKm, 1)} km</b> · ${fmt(Math.abs(s.lat), 1)}°${ns} ${fmt(Math.abs(s.lon), 1)}°${ew} · 태양 고도 <b>${fmt(s.sunElev)}°</b> (${tod})${s.cruise ? ' · <b>자동 비행</b>' : ''}<br>` +
-      `W A S D 비행 · Q/E 하강/상승 · Shift 가속 · 드래그 ${s.altKm > PlanetView.planet.radiusKm*.25 ? '궤도 이동' : '시선'} · 휠 고도 · 더블클릭 그 지점으로 하강<br>렌더 해상도 ${Math.round(s.scale*100)}%`;
+    if (s.grav.on){
+      const gv = s.grav, ratio = 1 / gv.g;
+      const cmp = ratio > 1.15 ? `지구보다 <b>${fmt(ratio, 1)}배 높게</b> 뜀` : ratio < 0.85 ? `지구보다 <b>${fmt(gv.g, 1)}배 무거움</b>` : '지구와 비슷';
+      H.innerHTML = `🪂 <b>중력 체험</b> · <b>${fmt(gv.g, 2)} g</b> (${fmt(gv.ms2, 2)} m/s²) · ${cmp}<br>` +
+        `높이 <b>${fmt(gv.y, 1)} m</b> · 수직속도 <b>${fmt(gv.vy, 1)} m/s</b> · 예상 체공 ${fmt(gv.expAir, 2)}s / 최고 ${fmt(gv.expPeak, 2)}m` +
+        (gv.lastAir > 0 ? ` · 직전 점프 <b>${fmt(gv.lastAir, 2)}s</b> (${fmt(gv.peakH, 2)}m)` : '') +
+        `<br>Space 점프 · W A S D 지상 이동 · Q/E 또는 휠 확대 시 비행 복귀`;
+    } else {
+      H.innerHTML = `고도 <b>${s.altKm > 1000 ? fmt(s.altKm) : fmt(s.altKm, 1)} km</b> · ${fmt(Math.abs(s.lat), 1)}°${ns} ${fmt(Math.abs(s.lon), 1)}°${ew} · 태양 고도 <b>${fmt(s.sunElev)}°</b> (${tod})${s.cruise ? ' · <b>자동 비행</b>' : ''}<br>` +
+        `W A S D 비행 · Q/E 하강/상승 · Shift 가속 · Space 중력 체험/점프 · 드래그 ${s.altKm > PlanetView.planet.radiusKm*.25 ? '궤도 이동' : '시선'} · 휠 고도<br>렌더 해상도 ${Math.round(s.scale*100)}%`;
+    }
   }
 }
 
@@ -448,8 +459,9 @@ addEventListener('keydown', e => {
     else if (/^[1-9]$/.test(k) && +k <= app.star.planets.length){ SystemView.select(+k - 1); Sound.blip(660); panel(); }
     else if (k === '[' || k === ']'){ const steps = [0, .25, 1, 4, 16, 64]; let i = steps.indexOf(SystemView.timeScale); i = clamp(i + (k === ']' ? 1 : -1), 0, steps.length - 1); SystemView.timeScale = steps[i]; }
   } else {
-    if (k === 'escape' || k === 'backspace') backToSystem();
+    if (k === 'escape' || k === 'backspace'){ if (PlanetView.gravOn){ PlanetView.setGravity(false); panel(); } else backToSystem(); }
     else if (k === 'f'){ PlanetView.toggleCruise(); panel(); }
+    else if (e.code === 'Space'){ e.preventDefault(); const wasOn = PlanetView.gravOn; if (PlanetView.jump() && !wasOn){ const p = app.star.planets[app.k]; toast(`🪂 중력 체험 · ${fmt(p.gravity, 2)} g (Space 점프 · Q/E/Esc 해제)`); panel(); } }
   }
 });
 addEventListener('keyup', e => { const k = e.key.toLowerCase(); if (k in keys) keys[k] = false; if (e.key === 'Shift') keys.shift = false;

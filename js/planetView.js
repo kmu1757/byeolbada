@@ -20,6 +20,31 @@ const PlanetView = (() => {
   let ftAvg = 16.7, vsync = 16.7, gpuMs = null, adaptT = 0;
   // motion state: everything the user drives eases in and out instead of starting and stopping dead
   let vel = [0,0,0], spin = [0,0], spinAcc = [0,0], held = false, altGoal = null, intro = null;
+  // gravity experience mode: drop from low altitude or jump with the planet's real surface gravity (p.g)
+  const G_EARTH = 9.80665, V_JUMP = 4.2, GRAV_U = 0.000032;
+  let grav = { on: false, y: 0, vy: 0, grounded: false, airT: 0, lastAir: 0, peakH: 0, curPeak: 0, shake: 0 };
+  function setGravity(on){
+    if (!planet || planet.type === 'gas') return false;
+    on = !!on;
+    if (on === grav.on) return on;
+    grav.on = on; grav.shake = 0; grav.airT = 0; grav.curPeak = 0;
+    if (on){
+      cruise = false; flyAnim = null; intro = null; altGoal = null; vel = [0,0,0];
+      const rel = Math.max(0, altitude() - minAlt());
+      if (rel > 0.0035){ setAltitude(minAlt() + 0.0035); grav.y = 0.0035 / GRAV_U; }
+      else grav.y = rel / GRAV_U;
+      grav.vy = 0; grav.grounded = grav.y < 0.05;
+      if (grav.grounded){ grav.y = 0; }
+      cam.autoPitch = false; cam.pitch = Math.max(cam.pitch, -0.35);
+    }
+    return on;
+  }
+  function jump(){
+    if (!planet || planet.type === 'gas') return false;
+    if (!grav.on){ setGravity(true); if (grav.grounded){ grav.vy = V_JUMP; grav.grounded = false; grav.airT = 0; grav.curPeak = 0; } return true; }
+    if (grav.grounded){ grav.vy = V_JUMP; grav.grounded = false; grav.airT = 0; grav.curPeak = 0; return true; }
+    return false;
+  }
   let VP, invVP;
   let FOV = 60 * Math.PI/180, EV = 0;         // photo mode can change both
 
@@ -62,6 +87,7 @@ const PlanetView = (() => {
       const on = p.vis.atmDen > 0 && r() < mag, lat = (52 + r()*20) * Math.PI/180, tilt = r()*.25, az = r()*TAU;
       aurora = on ? { k: .5 + r()*.7, m: Math.sin(lat), ax: V.norm([Math.sin(tilt)*Math.cos(az), Math.cos(tilt), Math.sin(tilt)*Math.sin(az)]) } : null; }
     vel = [0,0,0]; spin = [0,0]; spinAcc = [0,0]; held = false; altGoal = null; intro = null;
+    grav = { on: false, y: 0, vy: 0, grounded: false, airT: 0, lastAir: 0, peakH: 0, curPeak: 0, shake: 0 };
     if (fence){ gl.deleteSync(fence); fence = null; }
     const r = mulberry32(p.seed);
     bandN = V.norm([r() - .5, 1.3, r() - .5]);
@@ -105,7 +131,7 @@ const PlanetView = (() => {
     }
     orthonormalize();
   }
-  function wheel(f){ if (flyAnim) return; intro = null; altGoal = clamp((altGoal ?? altitude()) * f, minAlt(), 12); if (altGoal > .25) cam.autoPitch = true; }
+  function wheel(f){ if (flyAnim) return; if (grav.on && f > 1) setGravity(false); intro = null; altGoal = clamp((altGoal ?? altitude()) * f, minAlt(), 12); if (altGoal > .25) cam.autoPitch = true; }
   function orthonormalize(){ const u = up(); let H = V.sub(cam.H, V.scale(u, V.dot(cam.H, u))); if (V.len(H) < 1e-6) H = V.cross(u, [0,0,1]); cam.H = V.norm(H); }
   function diveTo(mx, my){
     const ndc = [mx / canvas.clientWidth * 2 - 1, 1 - my / canvas.clientHeight * 2];
@@ -115,7 +141,7 @@ const PlanetView = (() => {
     const q = V.norm(V.add(ro, V.scale(rd, tHit)));
     const from = up(), alt0 = altitude(), alt1 = planet.type === 'gas' ? .03 : .005;
     const travel = V.norm(V.sub(q, V.scale(from, V.dot(q, from))));
-    intro = null; altGoal = null; vel = [0,0,0];
+    intro = null; altGoal = null; vel = [0,0,0]; grav.on = false;
     flyAnim = { from, to: q, alt0, alt1, t: 0, dur: 3.6, H1: isFinite(travel[0]) ? travel : cam.H, pitch0: cam.pitch };
     cruise = false; return true;
   }
@@ -146,6 +172,34 @@ const PlanetView = (() => {
         const a0 = Math.max(altitude(), 1e-6), a1 = Math.exp(lerp(Math.log(a0), Math.log(altGoal), 1 - Math.exp(-dt*6)));
         setAltitude(a1); if (Math.abs(Math.log(a1/altGoal)) < .003) altGoal = null;
       }
+      if (grav.on){
+        if (keys.q || keys.e){ setGravity(false); }
+        else {
+          const b = viewBasis(), g = Math.max(.02, planet.gravity || 1) * G_EARTH;
+          const ws = 0.00062 * (keys.shift ? 2.2 : 1);
+          const fwd = V.norm(V.sub(b.dir, V.scale(b.u, V.dot(b.dir, b.u))));
+          let mv = [0,0,0];
+          if (keys.w) mv = V.add(mv, fwd); if (keys.s) mv = V.sub(mv, fwd);
+          if (keys.d) mv = V.add(mv, b.right); if (keys.a) mv = V.sub(mv, b.right);
+          vel = V.lerp(vel, V.scale(mv, ws), 1 - Math.exp(-dt*7));
+          if (V.len(vel) > 1e-9) cam.P = V.add(cam.P, V.scale(vel, dt));
+          if (!grav.grounded){
+            grav.vy -= g * dt;
+            grav.y += grav.vy * dt;
+            grav.airT += dt;
+            if (grav.y > grav.curPeak) grav.curPeak = grav.y;
+            if (grav.y <= 0){
+              const impact = Math.abs(grav.vy);
+              grav.y = 0; grav.vy = 0; grav.grounded = true;
+              grav.lastAir = grav.airT; grav.peakH = grav.curPeak;
+              grav.shake = Math.min(1, impact / 10);
+            }
+          }
+          grav.shake *= Math.exp(-dt*9);
+          setAltitude(minAlt() + grav.y * GRAV_U);
+        }
+      }
+      if (!grav.on){
       const b = viewBasis(), alt = altitude();
       const speed = (alt + .0005) * (keys.shift ? 3.5 : 1) * .9;
       let mv = [0,0,0];
@@ -162,14 +216,16 @@ const PlanetView = (() => {
       }
       if (cam.autoPitch){ const tp = lerp(-Math.PI/2, -.22, smoothstep(.25, .008, alt)); cam.pitch = lerp(cam.pitch, tp, 1 - Math.exp(-dt*3)); }
       if (alt > .25 && !cam.autoPitch && !keys.any) cam.autoPitch = true;
+      }
     }
     const alt = altitude();
     if (alt < minAlt()) setAltitude(minAlt());
     if (alt > 12) setAltitude(12);
     orthonormalize();
     const b = viewBasis();
+    const eyeP = grav.on && grav.shake > .01 ? V.sub(cam.P, V.scale(b.u, Math.sin(grav.shake*18)*grav.shake*0.000018)) : cam.P;
     const proj = M4.perspective(FOV, canvas.width/canvas.height, 1e-4, 200);
-    const view = M4.lookAt(cam.P, V.add(cam.P, b.dir), b.camUp);
+    const view = M4.lookAt(eyeP, V.add(eyeP, b.dir), b.camUp);
     VP = M4.mul(proj, view); invVP = M4.invert(VP);
   }
 
@@ -676,15 +732,18 @@ const PlanetView = (() => {
   }
   // jump straight to a spot (tour, tests): alt above the ground there, looking along the surface
   function placeAt(spot, alt = .003, pitch = -.2){
-    intro = null; flyAnim = null; altGoal = null; vel = [0,0,0]; spin = [0,0]; cruise = false;
+    intro = null; flyAnim = null; altGoal = null; vel = [0,0,0]; spin = [0,0]; cruise = false; grav.on = false;
     ground = Math.max(spot.h, planet.vis.sea); cam.P = V.scale(spot.d, 1 + ground*HMAX + alt); groundFresh = false;
     orthonormalize(); cam.pitch = pitch; cam.autoPitch = false; histValid = false;
   }
   function stats(){
     const u = up(), lat = Math.asin(clamp(u[1], -1, 1)) * 180/Math.PI, lon = Math.atan2(u[2], u[0]) * 180/Math.PI;
     const sun = sunDir(), elev = Math.asin(clamp(V.dot(sun, u), -1, 1)) * 180/Math.PI;
+    const gVal = Math.max(.02, planet.gravity || 1);
     return { altKm: displayAltKm(), lat, lon, sunElev: elev, scale: Math.min(scale, Math.min(1, Math.sqrt(maxPix / (canvas.width*canvas.height)))),
-             cruise, flying: !!flyAnim, gpuMs, bakeMs, baked, timer: timer.supported, cubeBits: cube.bits, taa: TAA_OK, low: target ? [target.w, target.h] : null };
+             cruise, flying: !!flyAnim, gpuMs, bakeMs, baked, timer: timer.supported, cubeBits: cube.bits, taa: TAA_OK, low: target ? [target.w, target.h] : null,
+             grav: { on: grav.on, y: grav.y, vy: grav.vy, g: gVal, ms2: gVal*G_EARTH, grounded: grav.grounded, lastAir: grav.lastAir, peakH: grav.peakH,
+                     expAir: 2*V_JUMP/(gVal*G_EARTH), expPeak: (V_JUMP*V_JUMP)/(2*gVal*G_EARTH) } };
   }
   // the current view, for shareable links: altitude above the unit sphere, position, pitch, heading, time of day
   function view(){ const u = up(), [N, E] = northEast(u), s = stats();
@@ -698,6 +757,7 @@ const PlanetView = (() => {
            init, enter, update, render, drawWildlife, ambience, findSpots, placeAt, drag, release, wheel, diveTo, adapt, stats, prepare, ready: () => !!(planetProg(planet || { vis: { type: TYPE_ID.terra }, type: 'terra', life: 2 }).poll() && P_probe.poll() && P_bake.poll() && P_resolve.poll()),
            get planet(){ return planet; }, get star(){ return star; },
            toggleCruise(){ cruise = !cruise; return cruise; }, get cruise(){ return cruise; },
+           toggleGravity(){ return setGravity(!grav.on); }, setGravity, jump, get gravOn(){ return grav.on; },
            get daySpeed(){ return daySpeed; }, set daySpeed(v){ daySpeed = v; },
            get scale(){ return scale; }, set scale(v){ scale = v; }, set lockScale(v){ lockScale = v; }, get sunAng(){ return sunAng; }, set sunAng(v){ sunAng = v; },
            altitude, setAltitude,

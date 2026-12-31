@@ -272,52 +272,117 @@ vec3 surfaceAlbedo(vec3 n, float h, vec3 N, out vec3 emis, out float shiny, out 
     float snow = smoothstep(.03, -.07, temp + (nC - .5)*.05 + (nD - .5)*.03) * (1. - smoothstep(.12, .26, slope + (nD - .5)*.05));
     snow = max(snow, smoothstep(.93, .975, lat + nA*.04));
     c = mix(c, uCol[5] * (.96 + .06*nD), clamp(snow, 0., 1.));    rough = wForest * (1. - rockW) * (1. - snow);
-    // civilisation by day: the same districts that light up at night (see cityLights) are towns of grey and red roofs in
-    // street blocks, ringed by a patchwork of fields with hedgerows. Each scale fades in before it can alias.
+    // civilisation by day: alien settlements ringed by small organic cultivation plots (no hard district seams or Earth checkerboards).
 #ifndef NO_CIV
     gFarm = 0.;
+    float town = 0.;
     if (uCity > 0. && h > uSea + .002 && h < uSea + .25){
-      float civ = max(smoothstep(.5, .7, fbm(n*4. + uSeed + 4., 4)), smoothstep(.25, .01, h - uSea)*.7) * smoothstep(.85, .6, lat) * (1. - rockW) * (1. - clamp(snow, 0., 1.));
-      float fF = smoothstep(2.5e-4, 7e-5, gFoot);
-      // each district (≈ 100 km) lays out its fields and streets on its own straight grid, at its own angle
-      vec3 dc = floor(n*40.), da = hash33(dc + 3.7) - .5, dn = normalize(dc + .5);
-      vec3 g1 = normalize(cross(dn, da)), g2 = cross(dn, g1);
+      float civ = clamp(max(smoothstep(.58, .78, fbm(n*4. + uSeed + 4., 4)), smoothstep(.09, .005, h - uSea)*.35), 0., 1.) * smoothstep(.85, .6, lat) * (1. - rockW) * (1. - clamp(snow, 0., 1.));
+      float fF = smoothstep(2.2e-4, 6e-5, gFoot);
+      // smooth continuous tangent frame warped gently by noise — eliminates cube-boundary diagonal seams
+      vec3 g1 = normalize(cross(n, abs(n.y) < .85 ? vec3(0., 1., 0.) : vec3(1., 0., 0.))), g2 = cross(n, g1);
       vec2 gp = vec2(dot(n, g1), dot(n, g2));
+      gp += (vec2(vnoise(n*19. + uSeed), vnoise(n*19. + uSeed.yzx + 4.1)) - .5) * .018;
       if (civ > 0. && fF > 0.){
-        vec2 fq = gp*vec2(5200., 3400.) + da.xy*50.; vec3 fh = hash33(vec3(floor(fq), dc.x + dc.y*7. + dc.z*13.)); vec2 fr = fract(fq);
-        float edge = min(min(fr.x, 1. - fr.x), min(fr.y, 1. - fr.y)), epx = gFoot*5200.;
-        vec3 crop = fh.x < .3 ? vec3(.3, .26, .11) : fh.x < .55 ? uCol[3]*1.2 : fh.x < .75 ? vec3(.2, .15, .1) : vec3(.38, .34, .18);
-        float farm = civ * smoothstep(.38, .6, vnoise(n*90. + uSeed)) * (1. - wForest*.8) * fF;
-        c = mix(c, crop * (.85 + .3*fh.y), farm*.8); gFarm = farm / max(fF, .01);
-        c = mix(c, uCol[7]*.8, farm * smoothstep(.035 + epx, .035 - epx, edge) * .55 * smoothstep(.3, .1, epx));   // hedgerows
+        vec2 fq = gp*vec2(4600., 3200.);
+        fq += (vec2(vnoise(n*380. + uSeed.zxy), vnoise(n*380. + uSeed.yxz + 2.3)) - .5) * .55;   // organic curved plots
+        vec3 fh = hash33(vec3(floor(fq), floor(n.x*10. + n.z*7.)));
+        vec2 fr = fract(fq);
+        float edge = min(min(fr.x, 1. - fr.x), min(fr.y, 1. - fr.y)), epx = gFoot*4600.;
+        // alien crop tones harmonized with the world's own flora & soil palette
+        vec3 crop = fh.x < .3 ? mix(uCol[3]*1.15, uCol[6]*.8, .45)
+                  : fh.x < .55 ? mix(uCol[3]*1.35, vec3(.22, .24, .2), .2)
+                  : fh.x < .78 ? mix(uCol[4]*.75, uCol[7]*1.1, .5)
+                  : mix(uCol[6]*.85, uCol[7]*1.25, .35);
+        float farm = civ * smoothstep(.52, .74, vnoise(n*110. + uSeed)) * (1. - wForest*.85) * fF;
+        c = mix(c, crop * (.84 + .28*fh.y), farm*.68); gFarm = smoothstep(.18, .55, farm / max(fF, .01));
+        c = mix(c, uCol[7]*.72, farm * smoothstep(.05 + epx, .05 - epx, edge) * .6 * smoothstep(.3, .1, epx));   // hedgerows
       }
-      float town = clamp(civ * (smoothstep(.62, .95, vnoise(n*260.)) + smoothstep(.75, 1., vnoise(n*720.))*.6), 0., 1.);
+      town = clamp(civ * (smoothstep(.60, .92, vnoise(n*260.)) + smoothstep(.74, 1., vnoise(n*720.))*.6), 0., 1.);
       if (town > .01){
-        float fU = smoothstep(2.5e-5, 8e-6, gFoot);
-        vec3 urb = vec3(.34, .33, .32);
+        float fU = smoothstep(2.8e-5, 8e-6, gFoot);
+        vec3 urb = mix(uCol[4]*.78, vec3(.32, .33, .35), .45);
         if (fU > 0.){
-          vec2 bq = gp*vec2(40000., 28000.), bf = fract(bq); vec3 bh = hash33(vec3(floor(bq), dc.x + dc.y*7. + dc.z*13.));
-          float be = min(min(bf.x, 1. - bf.x), min(bf.y, 1. - bf.y)), bpx = gFoot*40000.;
-          vec3 roof = mix(vec3(.44, .42, .4), vec3(.48, .27, .2), step(.62, bh.x)) * (.75 + .45*bh.y);
-          roof = mix(roof, uCol[7], step(.86, bh.z) * .8);                                      // parks
-          urb = mix(urb, mix(roof, vec3(.2, .2, .21), smoothstep(.09 + bpx, .09 - bpx, be)), fU);
+          vec2 bq = gp*vec2(38000., 28000.), bf = fract(bq); vec3 bh = hash33(vec3(floor(bq), 3.7));
+          float be = min(min(bf.x, 1. - bf.x), min(bf.y, 1. - bf.y)), bpx = gFoot*38000.;
+          vec3 roof = mix(mix(uCol[4]*.95, vec3(.44, .44, .46), .4), mix(uCol[6]*.9, uCol[0]*1.8 + .15, .35), step(.58, bh.x)) * (.75 + .45*bh.y);
+          roof = mix(roof, uCol[7]*1.2, step(.82, bh.z) * .85);                                  // alien courtyard gardens
+          urb = mix(urb, mix(roof, uCol[4]*.4, smoothstep(.09 + bpx, .09 - bpx, be)), fU);
         }
-        c = mix(c, urb, town * mix(.55, .9, fU)); gFarm = max(gFarm, town);
+        c = mix(c, urb, town * mix(.52, .88, fU)); gFarm = max(gFarm, smoothstep(.15, .5, town));
+      }
+      // walking aliens in settlements and along nearby paths (clearly legible when skimming low)
+      float fA = smoothstep(7e-5, 2.2e-5, gFoot);
+      if (fA > 0. && town > .02){
+        vec3 qa = n*11000., cia = floor(qa), ha = hash33(cia + uSeed.yxz*2.3);
+        if (ha.x < smoothstep(.02, .35, town) * .82){
+          float pa = uTime*(.18 + .22*ha.y) + ha.z*6.283;
+          vec3 ctra = cia + .5 + (ha.zxy - .5)*.32 + vec3(sin(pa), sin(pa*.8 + .9), cos(pa))*.12;
+          vec3 awa = ctra - gCamN*11000.; awa -= n*dot(awa, n); float daa = length(awa);
+          ctra += awa / (daa + 1e-4) * .22 * smoothstep(4., .5, daa) * fA;
+          vec3 ea = qa - ctra; ea -= n*dot(ea, n);
+          vec3 sd = gSun - n*dot(gSun, n);
+          float pxa = gFoot*11000.;
+          vec3 t1 = normalize(cross(n, abs(n.y) < .85 ? vec3(0., 1., 0.) : vec3(1., 0., 0.))), t2 = cross(n, t1);
+          float hda = vnoise(n*140. + uSeed)*12.57 + ha.y*3.14;
+          vec3 fwa = cos(hda)*t1 + sin(hda)*t2, swa = cross(n, fwa);
+          float pwa = pxa*.6;
+          // tall mantled figure + distinct ovoid head/crest
+          float ab = max(smoothstep(.046 + pwa, .046 - pwa, length(vec2(dot(ea, fwa)*.95, dot(ea, swa)*1.45))),
+                         smoothstep(.028 + pwa, .028 - pwa, length(vec2(dot(ea, fwa) - .052, dot(ea, swa)))));
+          float ash = smoothstep(.05 + pwa, .05 - pwa, length((ea + sd*.05)*vec3(1., 1., 1.25))) * (1. - ab);
+          vec3 robe = mix(vec3(.88, .92, .98), mix(uCol[3]*2.2, vec3(.95, .62, .28), fract(ha.z*5.7)), .55);
+          robe = mix(robe, vec3(.32, .92, .95), step(.65, ha.y) * .45);                          // subtle alien accent
+          c = mix(c, c*.42, ash * fA * .8);
+          c = mix(c, robe * (.8 + .35*clamp(dot(ea, sd)*14., -.4, 1.)), ab * fA);
+        }
       }
     }
 #endif
-    // grazing herds on living worlds: animals scattered in drifting herds over open grassland, each wandering in its own
-    // cell; drawn only where they span a few pixels (low flight), with a short shadow on the sun's far side
-    float fH = smoothstep(6e-5, 2.2e-5, gFoot), fT = smoothstep(7e-6, 2.5e-6, gFoot);
+    // natural features on all terra/ocean worlds: boulders, rocky outcrops, and microbial mats on uLife == 1
+    float fH = smoothstep(6.8e-5, 2.2e-5, gFoot), fT = smoothstep(8e-6, 2.5e-6, gFoot);
     vec3 sdir = gSun - n*dot(gSun, n); sdir /= length(sdir) + 1e-4;                     // sun direction along the ground
+    float fR = smoothstep(4.2e-5, 1.3e-5, gFoot);
+    if (fR > 0. && t > .003){
+      vec3 qr = n*24000.;
+      qr += (vec3(vnoise(qr*.18), vnoise(qr*.18 + 5.7), vnoise(qr*.18 + 2.9)) - .5) * .65;
+      vec3 cir = floor(qr), hr = hash33(cir + uSeed.xyz*4.7);
+      // rocks cluster organically in outcrops near ridges, dry plains, and slopes (not evenly sprinkled)
+      float rpatch = smoothstep(.38, .64, vnoise(n*310. + uSeed.xyz*2.1));
+      float rdens = (.04 + .28*rockW + .16*(1. - wForest)*smoothstep(.5, .2, moist)) * (.35 + 1.3*rpatch) * (1. - clamp(snow, 0., 1.)*.7);
+      if (hr.x < rdens){
+        vec3 er = qr - (cir + .5 + (hr.yzx - .5)*.32); er -= n*dot(er, n);
+        float pxr = gFoot*24000., rr = .09 + .08*hr.y, elr = sqrt(max(dot(gSun, n), .05));
+        float rcov = smoothstep(rr + pxr*.6, rr - pxr*.6, length(er * vec3(1., 1., 1.25)));
+        float rsh = smoothstep(rr + pxr*.6, rr - pxr*.6, length((er + sdir*min(rr*(.5 + .8*(1. - elr)), .09)) * vec3(1., 1., 1.25))) * (1. - rcov);
+        vec3 rcol = uCol[4] * (.72 + .45*hr.z) * (.75 + .55*clamp(dot(er, sdir)/rr, -1., 1.));
+        c = mix(c, c*.36, rsh * fR * .85);
+        c = mix(c, rcol, rcov * fR);
+      }
+      // microbial mats / stromatolite mounds on microbial worlds (so they don't look like plain flat ground)
+      if (uLife > .5 && uLife < 1.5){
+        float mdens = smoothstep(.35, .55, moist) * smoothstep(.28, .01, t) * (1. - rockW) * .45;
+        vec3 qm = n*16000.;
+        qm += (vec3(vnoise(qm*.17 + 1.3), vnoise(qm*.17 + 8.1), vnoise(qm*.17 + 3.7)) - .5) * .65;
+        vec3 cim = floor(qm), hm = hash33(cim + uSeed.zxy*6.1);
+        if (hm.x < mdens){
+          vec3 em = qm - (cim + .5 + (hm.yzx - .5)*.3); em -= n*dot(em, n);
+          float pxm = gFoot*16000., rm = .11 + .09*hm.y, dm = length(em);
+          float ring = smoothstep(rm + pxm*.6, rm - pxm*.6, dm);
+          float center = smoothstep(rm*.55 + pxm*.6, rm*.55 - pxm*.6, dm);
+          vec3 mcol = mix(uCol[3]*1.3, mix(vec3(.22, .62, .56), vec3(.72, .44, .22), hm.z), .65);
+          c = mix(c, c*.42, smoothstep(rm + pxm*.6, rm - pxm*.6, length(em + sdir*.06)) * (1. - ring) * fR * .7);
+          c = mix(c, mix(mcol*.7, mcol*1.3, center), ring * fR * .9);
+        }
+      }
+    }
 #ifndef NO_LIFE
-    // single trees close up: sparse over grassland, crowded at the forest edge; each a lit crown with its shadow beside it
-    // two scales: single trees close up, and from higher up the big trees and groves (cross-faded by pixel footprint)
-    float fG = smoothstep(2.6e-5, 9e-6, gFoot);
+    // trees at two scales: single trees close up, big trees and groves from higher flight (cross-faded by pixel footprint)
+    float fG = smoothstep(4.5e-5, 1.4e-5, gFoot);
     for (int L = 0; L < 2; L++){
       float sc = L == 0 ? 60000. : 18000., fw = L == 0 ? fT : fG * (1. - fT);
       if (uLife < 1.5 || fw <= 0. || t <= .003) continue;
-      float dens = mix(L == 0 ? .10 : .16, .92, wForest) * smoothstep(.28, .44, moist) * smoothstep(.0, .2, temp) * (1. - rockW) * (1. - clamp(snow, 0., 1.)) * smoothstep(.25, .05, gFarm);
+      float dens = mix(L == 0 ? .18 : .22, .94, wForest) * smoothstep(.24, .42, moist) * smoothstep(-.02, .18, temp) * (1. - rockW) * (1. - clamp(snow, 0., 1.)) * smoothstep(.65, .2, gFarm);
       vec3 q = n*sc;
       q += (vec3(vnoise(q*.16), vnoise(q*.16 + 7.1), vnoise(q*.16 + 3.3)) - .5) * .7;   // break up cell grid rows
       vec3 ci = floor(q), h3 = hash33(ci + uSeed.zxy*(3.1 + float(L)));
@@ -327,15 +392,17 @@ vec3 surfaceAlbedo(vec3 n, float h, vec3 N, out vec3 emis, out float shiny, out 
         float crown = smoothstep(rad + px*.6, rad - px*.6, length(e));
         float shad = smoothstep(rad + px*.6, rad - px*.6, length(e + sdir*min(rad*(.55 + .9*(1. - el)), .10))) * (1. - crown);
         float lit = clamp(dot(e, sdir)/rad, -1., 1.), rim = smoothstep(rad*.5, rad, length(e));
-        vec3 fc = uCol[7] * (1.25 + .4*h3.z) * (.75 + .55*lit) * (1. - .3*rim*(1. - lit)) * (1. + .25*smoothstep(.5, .9, vnoise(q*7.)));
-        fc *= mix(vec3(.78, 1.06, .72), vec3(1.18, .96, .78), fract(h3.z*7.3));             // each tree its own shade
-        c = mix(c, c*.32, shad*fT*.9);
+        vec3 fc = uCol[7] * (1.35 + .45*h3.z) * (.72 + .62*lit) * (1. - .3*rim*(1. - lit)) * (1. + .28*smoothstep(.45, .85, vnoise(q*7.)));
+        // alien foliage variety: occasional flowering/accent crowns per tree
+        fc *= mix(vec3(.78, 1.06, .72), vec3(1.18, .96, .78), fract(h3.z*7.3));
+        if (fract(h3.y*13.7) > .84) fc = mix(fc, mix(uCol[3]*1.6, uCol[6]*1.15, .4), .55);
+        c = mix(c, c*.28, shad*fT*.92);
         c = mix(c, fc, crown*fT);
       }
     }
     if (uLife > 1.5 && fH > 0.){
-      // grazing regions, and tight herds within them
-      float herd = smoothstep(.36, .56, vnoise(n*260. + uSeed.zyx + vec3(uTime*.003, 0., 0.))) * smoothstep(.5, .66, vnoise(n*1000. + uSeed.xzy*2.)) * (1. - rockW) * (1. - clamp(snow, 0., 1.)) * (1. - .85*wForest) * smoothstep(.0, .02, t) * smoothstep(-.05, .2, temp);
+      // abundant grazing regions with lively herds across open grassland and plains
+      float herd = smoothstep(.26, .48, vnoise(n*220. + uSeed.zyx + vec3(uTime*.003, 0., 0.))) * smoothstep(.38, .58, vnoise(n*900. + uSeed.xzy*2.)) * (1. - rockW) * (1. - clamp(snow, 0., 1.)) * (1. - .75*wForest) * smoothstep(.0, .02, t) * smoothstep(-.05, .2, temp);
       if (herd > 0.){
         vec3 q = n*9000., ci = floor(q), h3 = hash33(ci + uSeed);
         if (h3.x < herd){
@@ -348,7 +415,7 @@ vec3 surfaceAlbedo(vec3 n, float h, vec3 N, out vec3 emis, out float shiny, out 
           vec3 sd = gSun - n*dot(gSun, n);
           float px = gFoot*9000.;                                                          // pixel size in cell units
           // a body and a head, facing the herd's heading (each animal turned a little its own way)
-          vec3 t1 = normalize(cross(n, vec3(.3, 1., .2))), t2 = cross(n, t1);
+          vec3 t1 = normalize(cross(n, abs(n.y) < .85 ? vec3(0., 1., 0.) : vec3(1., 0., 0.))), t2 = cross(n, t1);
           float hd = vnoise(n*70. + uSeed.yzx)*12.57 + (h3.y - .5)*1.4;
           vec3 fw = cos(hd)*t1 + sin(hd)*t2, sw = cross(n, fw);
           float pw = px*.6;
@@ -357,10 +424,10 @@ vec3 surfaceAlbedo(vec3 n, float h, vec3 N, out vec3 emis, out float shiny, out 
           float shad = ANIMAL(e + sd*.05) * (1. - body);
           #undef ANIMAL
           c = mix(c, c*.45, shad * fH * .8);
-          // coats that read against the grass: pale tan, near white, dark brown (a herd mostly one kind)
+          // high-contrast coats harmonized with the alien world (a herd mostly one kind)
           float kind = fract(vnoise(n*70. + uSeed.zxy*1.3)*3. + h3.y*.35);
-          vec3 coat = kind < .45 ? vec3(.56, .45, .31) : kind < .75 ? vec3(.74, .7, .62) : vec3(.2, .13, .08);
-          c = mix(c, coat * (.75 + .25*h3.z) * (.75 + .5*clamp(dot(e, sd)*14., -.5, 1.)), body * fH);
+          vec3 coat = kind < .4 ? vec3(.62, .50, .34) : kind < .72 ? vec3(.80, .76, .68) : kind < .88 ? vec3(.22, .14, .1) : mix(vec3(.75, .62, .45), uCol[6]*1.1, .45);
+          c = mix(c, coat * (.76 + .24*h3.z) * (.75 + .5*clamp(dot(e, sd)*14., -.5, 1.)), body * fH);
         }
       }
     }
